@@ -9,6 +9,14 @@ const backendUrl = (process.env.BACKEND_URL ?? "http://127.0.0.1:8000").replace(
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // Kompresi bawaan Next menggumpalkan SSE sampai buffer penuh, sehingga
+  // token pertama baru sampai ke browser setelah jawaban selesai. Backend
+  // sudah mengirim header `x-accel-buffering: no`; matikan kompresi di sini
+  // supaya streaming lewat rewrite tetap per token.
+  compress: false,
+  // Sembunyikan indikator dev Next di sudut kiri bawah supaya tampilan demo
+  // dan tangkapan layar bersih.
+  devIndicators: false,
   async rewrites() {
     return [
       {

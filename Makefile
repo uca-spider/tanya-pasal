@@ -18,7 +18,7 @@ GOLANGCI_LINT_VERSION ?= v2.16.0
 
 .PHONY: help up down logs ps psql migrate migrate-down migrate-version \
 	    fetch-data ingest test test-go test-py lint lint-go lint-py \
-	    lint-frontend eval-cepat eval-penuh dev-backend dev-frontend \
+	    lint-frontend eval-cepat eval-penuh latensi demo dev-backend dev-frontend \
 	    install-frontend
 
 help:
@@ -38,6 +38,8 @@ help:
 	@echo lint-frontend: tsc --noEmit untuk frontend
 	@echo eval-cepat: 4 metrik deterministik lewat /api/retrieve, tanpa LLM
 	@echo eval-penuh: eval-cepat plus 4 metrik berbasis jawaban lewat /api/chat
+	@echo latensi: ukur p50/p95 retrieval dan waktu token pertama chat
+	@echo demo: nyalakan stack lalu jalankan backend + frontend di port 8000/3000
 	@echo install-frontend: pasang dependency frontend dari package-lock.json
 	@echo dev-backend: jalankan backend Go di port 8000
 	@echo dev-frontend: jalankan next dev
@@ -157,9 +159,14 @@ eval-cepat:
 	$(UV) run python eval/run_eval.py --mode cepat
 eval-penuh:
 	$(UV) run python eval/run_eval.py --mode penuh
+latensi:
+	$(UV) run python scripts/ukur_latensi.py
 endif
 
 # --- backend & frontend ----------------------------------------------------
+
+demo: up migrate
+	$(UV) run --no-project --python 3.12 scripts/demo.py
 
 ifeq ($(wildcard backend/go.mod),)
 dev-backend:
