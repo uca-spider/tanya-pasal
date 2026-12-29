@@ -10,6 +10,16 @@ Gate v1 dan gate v2 lulus: pipeline ingest, backend Go (`/api/chat`, `/api/pasal
 
 Catatan jujur: `eval-penuh` untuk dua eksperimen pembanding dan pengukuran TTFT chat v2 belum dapat dijalankan karena kuota free tier Gemini (500 request/hari per model) habis setelah gate v2 dan 48 butir percobaan eksperimen pertama. Eksperimen dilaporkan dengan empat metrik retrieval deterministik dari `eval-cepat`, dan risiko kuota habis sudah tercatat di PRD. Detailnya ada di bagian [Evaluasi dan kinerja](#evaluasi-dan-kinerja).
 
+## Demo publik
+
+Demo: **https://tanya-pasal-three.vercel.app**
+
+Infrastruktur demo sepenuhnya memakai kuota gratis: Vercel Hobby untuk frontend Next.js, Google Cloud Run region Singapura untuk backend Go dan server model (embedding bge-m3 + reranker bge-reranker-v2-m3, ONNX quantized), Neon PostgreSQL untuk database, Qdrant Cloud Seoul untuk vektor, dan Gemini untuk generasi jawaban. Cloud Run dan Neon scale-to-zero, jadi permintaan pertama setelah idle bisa terasa 30–90 detik karena memuat model ke memori. Dengan 2 vCPU, retrieval ber-reranker di demo publik memakan sekitar 7–12 detik per pertanyaan; angka latensi di laptop ada di bagian [Evaluasi dan kinerja](#evaluasi-dan-kinerja). Panduan deploy, konfigurasi, dan pemulihan ada di [docs/DEPLOY.md](docs/DEPLOY.md).
+
+Hugging Face Space CPU Basic tidak dipakai karena pembuatan Docker Space baru kini diwajibkan langganan PRO; server model dipindah ke Cloud Run dengan kontrak HTTP yang sama (`POST /embed`, `POST /rerank`).
+
+Validasi deploy: `make eval-cepat` terhadap URL demo publik (label `deploy-smoke`, [eval-cepat-20261229T110104Z.json](eval/results/eval-cepat-20261229T110104Z.json)) menghasilkan angka yang sama dengan gate v2: Recall@5 0,9167; MRR 0,8542; akurasi penolakan 1,0000; akurasi status retrieval 0,9167.
+
 ## Cakupan korpus
 
 Empat dokumen, dengan status berbeda-beda. Daftar resmi beserta URL dan metadata ada di [data/manifest.csv](data/manifest.csv).
