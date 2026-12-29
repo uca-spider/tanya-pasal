@@ -23,9 +23,14 @@ const (
 	defaultEmbeddingTimeout  = 90 * time.Second
 	defaultRetrievalTopK     = 20
 	defaultRetrievalFinalK   = 5
+	defaultRetrievalRerankK  = 20
 	defaultRRFK              = 60
 	defaultMinScoreVector    = 0.50
 	defaultMinScoreBM25      = 0.05
+	defaultRetrievalMode     = "hybrid"
+	defaultRerankerTimeout   = 30 * time.Second
+	defaultRerankerMinScore  = 0.30
+	defaultQueryMaxRetries   = 2
 	defaultLLMTimeout        = 30 * time.Second
 	defaultRateLimitChat     = 10
 	defaultRateLimitBurst    = 3
@@ -37,27 +42,36 @@ const (
 
 // Config adalah konfigurasi backend yang sudah tervalidasi.
 type Config struct {
-	Port             string
-	DatabaseURL      string
-	QdrantHost       string
-	QdrantPort       int
-	QdrantUseTLS     bool
-	QdrantAPIKey     string
-	QdrantCollection string
-	EmbeddingURL     string
-	EmbeddingDim     int
-	EmbeddingTimeout time.Duration
-	RetrievalTopK    int
-	RetrievalFinalK  int
-	RRFK             int
-	MinScoreBM25     float64
-	MinScoreVector   float64
-	LLMAPIKey        string
-	LLMModelGenerate string
-	LLMModelJudge    string
-	LLMTimeout       time.Duration
-	RateLimitChat    int
-	RateLimitBurst   int
+	Port              string
+	DatabaseURL       string
+	QdrantHost        string
+	QdrantPort        int
+	QdrantUseTLS      bool
+	QdrantAPIKey      string
+	QdrantCollection  string
+	EmbeddingURL      string
+	EmbeddingDim      int
+	EmbeddingTimeout  time.Duration
+	RetrievalTopK     int
+	RetrievalFinalK   int
+	RetrievalRerankK  int
+	RetrievalMode     string
+	FilterStatus      bool
+	RRFK              int
+	MinScoreBM25      float64
+	MinScoreVector    float64
+	RerankerURL       string
+	RerankerTimeout   time.Duration
+	RerankerMinScore  float64
+	QueryRewrite      bool
+	QueryCekRelevansi bool
+	QueryMaxRetries   int
+	LLMAPIKey         string
+	LLMModelGenerate  string
+	LLMModelJudge     string
+	LLMTimeout        time.Duration
+	RateLimitChat     int
+	RateLimitBurst    int
 }
 
 // Load membaca konfigurasi dari environment dan memvalidasinya.
@@ -101,6 +115,16 @@ func Load() (Config, error) {
 	if cfg.RetrievalFinalK, err = envInt("RETRIEVAL_FINAL_K", defaultRetrievalFinalK, 1); err != nil {
 		return Config{}, err
 	}
+	if cfg.RetrievalRerankK, err = envInt("RETRIEVAL_RERANK_K", defaultRetrievalRerankK, 1); err != nil {
+		return Config{}, err
+	}
+	cfg.RetrievalMode = strings.ToLower(envString("RETRIEVAL_MODE", defaultRetrievalMode))
+	if cfg.RetrievalMode != "hybrid" && cfg.RetrievalMode != "vektor" {
+		return Config{}, fmt.Errorf("RETRIEVAL_MODE harus hybrid atau vektor: %q", cfg.RetrievalMode)
+	}
+	if cfg.FilterStatus, err = envBool("RETRIEVAL_FILTER_STATUS", true); err != nil {
+		return Config{}, err
+	}
 	if cfg.RRFK, err = envInt("RRF_K", defaultRRFK, 1); err != nil {
 		return Config{}, err
 	}
@@ -109,6 +133,27 @@ func Load() (Config, error) {
 	}
 	if cfg.MinScoreBM25, err = envFloat("RETRIEVAL_MIN_SCORE_BM25", defaultMinScoreBM25); err != nil {
 		return Config{}, err
+	}
+	cfg.RerankerURL = envString("RERANKER_URL", "")
+	if cfg.RerankerURL != "" {
+		if cfg.RerankerTimeout, err = envDuration("RERANKER_TIMEOUT", defaultRerankerTimeout); err != nil {
+			return Config{}, err
+		}
+		if cfg.RerankerMinScore, err = envFloat("RERANKER_MIN_SCORE", defaultRerankerMinScore); err != nil {
+			return Config{}, err
+		}
+	}
+	if cfg.QueryRewrite, err = envBool("QUERY_REWRITE", true); err != nil {
+		return Config{}, err
+	}
+	if cfg.QueryCekRelevansi, err = envBool("QUERY_RELEVANCE_CHECK", true); err != nil {
+		return Config{}, err
+	}
+	if cfg.QueryMaxRetries, err = envInt("QUERY_MAX_RETRIES", defaultQueryMaxRetries, 0); err != nil {
+		return Config{}, err
+	}
+	if cfg.QueryMaxRetries > 2 {
+		return Config{}, fmt.Errorf("QUERY_MAX_RETRIES maksimal 2: %d", cfg.QueryMaxRetries)
 	}
 	if cfg.LLMAPIKey != "" && cfg.LLMModelGenerate == "" {
 		return Config{}, errors.New("LLM_MODEL_GENERATE wajib diisi bila LLM_API_KEY diisi")
@@ -246,6 +291,21 @@ func envFloat(name string, fallback float64) (float64, error) {
 		return 0, fmt.Errorf("%s harus angka berhingga: %q", name, raw)
 	}
 	return value, nil
+}
+
+func envBool(name string, fallback bool) (bool, error) {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback, nil
+	}
+	switch strings.ToLower(raw) {
+	case "1", "true", "ya":
+		return true, nil
+	case "0", "false", "tidak":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s harus boolean (true/false): %q", name, raw)
+	}
 }
 
 func envDuration(name string, fallback time.Duration) (time.Duration, error) {

@@ -1,0 +1,19 @@
+{
+  "waktu": "2026-12-29T09:33:31Z",
+  "api_url": "http://127.0.0.1:8002",
+  "jumlah_retrieve": 20,
+  "retrieve_ms": {
+    "p50": 45.3,
+    "p95": 66.9,
+    "min": 38.4,
+    "max": 68.8,
+    "rata_rata": 47.8
+  },
+  "konfigurasi": {
+    "retrieval_mode": "hybrid",
+    "filter_status": "true",
+    "reranker_aktif": false,
+    "query_rewrite": "true",
+    "query_relevance_check": "true"
+  }
+}

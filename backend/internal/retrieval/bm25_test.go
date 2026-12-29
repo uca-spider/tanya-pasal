@@ -66,7 +66,7 @@ func TestPencariBM25PostgresMengembalikanBaris(t *testing.T) {
 	queryer := &queryerPalsu{baris: baris}
 	pencari := &PencariBM25Postgres{queryer: queryer}
 
-	hasil, err := pencari.Cari(context.Background(), "pesangon", 5)
+	hasil, err := pencari.Cari(context.Background(), "pesangon", 5, OpsiCari{})
 	if err != nil {
 		t.Fatalf("Cari error = %v", err)
 	}
@@ -87,6 +87,24 @@ func TestPencariBM25PostgresMengembalikanBaris(t *testing.T) {
 	}
 	if !strings.Contains(QueryBM25, "ts_rank") || !strings.Contains(QueryBM25, "' | '") {
 		t.Error("QueryBM25 harus memakai ts_rank dan OR")
+	}
+}
+
+func TestPencariBM25PostgresMemilihQueryTanpaDicabut(t *testing.T) {
+	baris := &barisPalsu{data: [][3]any{{"uu-27-2026-p156", "berlaku", 0.12}}}
+	queryer := &queryerPalsu{baris: baris}
+	pencari := &PencariBM25Postgres{queryer: queryer}
+
+	if _, err := pencari.Cari(
+		context.Background(), "pesangon", 5, OpsiCari{TanpaDicabut: true},
+	); err != nil {
+		t.Fatalf("Cari error = %v", err)
+	}
+	if queryer.sql != QueryBM25TanpaDicabut {
+		t.Error("query TanpaDicabut tidak dipakai")
+	}
+	if !strings.Contains(QueryBM25TanpaDicabut, "p.status <> 'dicabut'") {
+		t.Error("QueryBM25TanpaDicabut harus menyaring status dicabut")
 	}
 }
 
@@ -119,7 +137,7 @@ func TestPencariBM25PostgresMenanganiError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.nama, func(t *testing.T) {
 			pencari := &PencariBM25Postgres{queryer: tt.query}
-			_, err := pencari.Cari(context.Background(), "x", 5)
+			_, err := pencari.Cari(context.Background(), "x", 5, OpsiCari{})
 			if err == nil || !strings.Contains(err.Error(), tt.pesan) {
 				t.Fatalf("error = %v, mau mengandung %q", err, tt.pesan)
 			}

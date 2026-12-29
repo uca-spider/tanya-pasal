@@ -28,6 +28,22 @@ ORDER BY skor DESC, p.id ASC
 LIMIT $2
 `
 
+// QueryBM25TanpaDicabut sama dengan QueryBM25 tetapi mengeluarkan pasal
+// berstatus dicabut di sisi database supaya kandidat berlaku tidak tergeser
+// oleh aturan lama yang jumlahnya banyak.
+const QueryBM25TanpaDicabut = `
+WITH q AS (
+    SELECT replace(plainto_tsquery('indonesian', $1)::text, ' & ', ' | ')::tsquery AS tsq
+)
+SELECT p.id, p.status, ts_rank(p.tsv, q.tsq) AS skor
+FROM pasal p CROSS JOIN q
+WHERE q.tsq <> ''::tsquery
+  AND p.tsv @@ q.tsq
+  AND p.status <> 'dicabut'
+ORDER BY skor DESC, p.id ASC
+LIMIT $2
+`
+
 // BarisQuery adalah bagian pgx.Rows yang dipakai pencarian BM25.
 type BarisQuery interface {
 	Next() bool
@@ -65,9 +81,13 @@ func NewPencariBM25Postgres(pool *pgxpool.Pool) *PencariBM25Postgres {
 
 // Cari mengembalikan kandidat yang cocok, terurut skor menurun.
 func (p *PencariBM25Postgres) Cari(
-	ctx context.Context, query string, topK int,
+	ctx context.Context, query string, topK int, opsi OpsiCari,
 ) ([]model.HasilBM25, error) {
-	rows, err := p.queryer.Query(ctx, QueryBM25, query, topK)
+	sql := QueryBM25
+	if opsi.TanpaDicabut {
+		sql = QueryBM25TanpaDicabut
+	}
+	rows, err := p.queryer.Query(ctx, sql, query, topK)
 	if err != nil {
 		return nil, fmt.Errorf("retrieval bm25: %w", err)
 	}

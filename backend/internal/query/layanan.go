@@ -1,4 +1,5 @@
-// Package query menjalankan alur query v1: retrieval lurus, lalu generate.
+// Package query menjalankan alur query v2 sebagai state machine: rewrite,
+// retrieval, cek relevansi, rujukan silang, status, lalu generate.
 package query
 
 import (
@@ -48,16 +49,39 @@ type LayananChat interface {
 	Siapkan(ctx context.Context, pertanyaan string) (Sesi, error)
 }
 
-// Layanan menjalankan retrieval, penyusunan prompt, dan streaming jawaban.
+// KonfigurasiQuery mengatur langkah opsional alur query v2.
+type KonfigurasiQuery struct {
+	Rewrite      bool
+	CekRelevansi bool
+	MaksUlang    int
+}
+
+// OpsiLayanan mengatur konfigurasi alur query.
+type OpsiLayanan func(*Layanan) error
+
+// DenganKonfigurasiQuery memasang konfigurasi alur query v2.
+func DenganKonfigurasiQuery(cfg KonfigurasiQuery) OpsiLayanan {
+	return func(l *Layanan) error {
+		if cfg.MaksUlang < 0 {
+			return errors.New("query: MaksUlang tidak boleh negatif")
+		}
+		l.cfg = cfg
+		return nil
+	}
+}
+
+// Layanan menjalankan alur query v2 sebagai state machine: rewrite, retrieval,
+// cek relevansi, rujukan silang, lalu streaming jawaban dengan validasi sitasi.
 type Layanan struct {
 	retrieval Pencari
 	pasal     PenyimpanPasal
 	generator llm.Generator
 	pencatat  PencatatChat
 	logger    *slog.Logger
+	cfg       KonfigurasiQuery
 }
 
-// NewLayanan membuat alur query v1. Generator boleh nil supaya server tetap bisa
+// NewLayanan membuat alur query v2. Generator boleh nil supaya server tetap bisa
 // melayani /api/retrieve dan /api/pasal saat API key LLM belum tersedia.
 func NewLayanan(
 	retrieval Pencari,
@@ -65,6 +89,7 @@ func NewLayanan(
 	generator llm.Generator,
 	pencatat PencatatChat,
 	logger *slog.Logger,
+	opsi ...OpsiLayanan,
 ) (*Layanan, error) {
 	if retrieval == nil {
 		return nil, errors.New("query: layanan retrieval wajib diisi")
@@ -78,16 +103,31 @@ func NewLayanan(
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Layanan{
+	layanan := &Layanan{
 		retrieval: retrieval,
 		pasal:     pasal,
 		generator: generator,
 		pencatat:  pencatat,
 		logger:    logger,
-	}, nil
+		cfg: KonfigurasiQuery{
+			Rewrite:      true,
+			CekRelevansi: true,
+			MaksUlang:    2,
+		},
+	}
+	for _, fn := range opsi {
+		if fn == nil {
+			continue
+		}
+		if err := fn(layanan); err != nil {
+			return nil, err
+		}
+	}
+	return layanan, nil
 }
 
-// Siapkan menjalankan retrieval, lalu memuat konteks pasal bila tidak ditolak.
+// Siapkan menjalankan state machine query v2 sampai konteks pasal siap
+// dialirkan atau pertanyaan diputuskan ditolak.
 func (l *Layanan) Siapkan(ctx context.Context, pertanyaan string) (Sesi, error) {
 	pertanyaan = strings.TrimSpace(pertanyaan)
 	if pertanyaan == "" {
@@ -96,30 +136,34 @@ func (l *Layanan) Siapkan(ctx context.Context, pertanyaan string) (Sesi, error) 
 	if l.generator == nil {
 		return nil, ErrLLMBelumDikonfigurasi
 	}
-
-	hasil, err := l.retrieval.Ambil(ctx, pertanyaan, 0)
-	if err != nil {
-		return nil, fmt.Errorf("query retrieval: %w", err)
+	penalar, _ := l.generator.(llm.Penalar)
+	mesin := &mesinQuery{
+		layanan:    l,
+		penalar:    penalar,
+		pertanyaan: pertanyaan,
+		queryCari:  pertanyaan,
+		mulai:      time.Now(),
+		keadaan:    keadaanRewrite,
+	}
+	for mesin.keadaan != keadaanSelesai {
+		if err := mesin.langkah(ctx); err != nil {
+			return nil, err
+		}
 	}
 	sesi := &sesiChat{
 		layanan:    l,
 		pertanyaan: pertanyaan,
-		mulai:      time.Now(),
+		mulai:      mesin.mulai,
 		ids:        []string{},
-		ditolak:    hasil.Ditolak || len(hasil.Hasil) == 0,
+		ditolak:    mesin.ditolak,
+		konteks:    mesin.konteks,
 	}
-	if sesi.ditolak {
-		return sesi, nil
+	if !sesi.ditolak {
+		sesi.ids = make([]string, 0, len(mesin.konteks))
+		for _, p := range mesin.konteks {
+			sesi.ids = append(sesi.ids, p.ID)
+		}
 	}
-	sesi.ids = make([]string, 0, len(hasil.Hasil))
-	for _, item := range hasil.Hasil {
-		sesi.ids = append(sesi.ids, item.PasalID)
-	}
-	konteks, err := l.pasal.AmbilKonteks(ctx, sesi.ids)
-	if err != nil {
-		return nil, fmt.Errorf("query ambil konteks: %w", err)
-	}
-	sesi.konteks = konteks
 	return sesi, nil
 }
 

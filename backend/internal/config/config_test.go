@@ -20,9 +20,18 @@ var envTerkait = []string{
 	"EMBEDDING_TIMEOUT",
 	"RETRIEVAL_TOP_K",
 	"RETRIEVAL_FINAL_K",
+	"RETRIEVAL_RERANK_K",
+	"RETRIEVAL_MODE",
+	"RETRIEVAL_FILTER_STATUS",
 	"RRF_K",
 	"RETRIEVAL_MIN_SCORE_VECTOR",
 	"RETRIEVAL_MIN_SCORE_BM25",
+	"RERANKER_URL",
+	"RERANKER_TIMEOUT",
+	"RERANKER_MIN_SCORE",
+	"QUERY_REWRITE",
+	"QUERY_RELEVANCE_CHECK",
+	"QUERY_MAX_RETRIES",
 	"LLM_API_KEY",
 	"LLM_MODEL_GENERATE",
 	"LLM_MODEL_JUDGE",
@@ -65,6 +74,17 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.MinScoreVector != 0.50 || cfg.MinScoreBM25 != 0.05 {
 		t.Errorf("ambang = %v/%v", cfg.MinScoreVector, cfg.MinScoreBM25)
 	}
+	if cfg.RetrievalRerankK != 20 || cfg.RetrievalMode != "hybrid" || !cfg.FilterStatus {
+		t.Errorf("retrieval v2 default = rerankK:%d mode:%q filter:%v",
+			cfg.RetrievalRerankK, cfg.RetrievalMode, cfg.FilterStatus)
+	}
+	if cfg.RerankerURL != "" {
+		t.Errorf("RerankerURL default = %q, mau kosong", cfg.RerankerURL)
+	}
+	if !cfg.QueryRewrite || !cfg.QueryCekRelevansi || cfg.QueryMaxRetries != 2 {
+		t.Errorf("query v2 default = rewrite:%v relevansi:%v retries:%d",
+			cfg.QueryRewrite, cfg.QueryCekRelevansi, cfg.QueryMaxRetries)
+	}
 	if cfg.LLMAPIKey != "" || cfg.LLMModelGenerate != "" || cfg.LLMModelJudge != "" {
 		t.Errorf("LLM default = %q/%q/%q, mau kosong", cfg.LLMAPIKey, cfg.LLMModelGenerate, cfg.LLMModelJudge)
 	}
@@ -87,6 +107,15 @@ func TestLoadOverridesDanQdrantCloud(t *testing.T) {
 	t.Setenv("RRF_K", "10")
 	t.Setenv("RETRIEVAL_MIN_SCORE_VECTOR", "0.6")
 	t.Setenv("RETRIEVAL_MIN_SCORE_BM25", "0.2")
+	t.Setenv("RETRIEVAL_RERANK_K", "15")
+	t.Setenv("RETRIEVAL_MODE", "vektor")
+	t.Setenv("RETRIEVAL_FILTER_STATUS", "false")
+	t.Setenv("RERANKER_URL", "http://127.0.0.1:8081/rerank")
+	t.Setenv("RERANKER_TIMEOUT", "12s")
+	t.Setenv("RERANKER_MIN_SCORE", "0.42")
+	t.Setenv("QUERY_REWRITE", "false")
+	t.Setenv("QUERY_RELEVANCE_CHECK", "0")
+	t.Setenv("QUERY_MAX_RETRIES", "1")
 	t.Setenv("LLM_API_KEY", "rahasia-llm")
 	t.Setenv("LLM_MODEL_GENERATE", "gemini-uji")
 	t.Setenv("LLM_MODEL_JUDGE", "gemini-uji-kecil")
@@ -106,6 +135,17 @@ func TestLoadOverridesDanQdrantCloud(t *testing.T) {
 	}
 	if cfg.QdrantAPIKey != "rahasia" || cfg.RRFK != 10 || cfg.RetrievalFinalK != 7 {
 		t.Errorf("nilai override tidak terbaca: %+v", cfg)
+	}
+	if cfg.RetrievalRerankK != 15 || cfg.RetrievalMode != "vektor" || cfg.FilterStatus {
+		t.Errorf("retrieval v2 override = %+v", cfg)
+	}
+	if cfg.RerankerURL != "http://127.0.0.1:8081/rerank" ||
+		cfg.RerankerTimeout != 12*time.Second || cfg.RerankerMinScore != 0.42 {
+		t.Errorf("reranker override = %+v", cfg)
+	}
+	if cfg.QueryRewrite || cfg.QueryCekRelevansi || cfg.QueryMaxRetries != 1 {
+		t.Errorf("query v2 override = rewrite:%v relevansi:%v retries:%d",
+			cfg.QueryRewrite, cfg.QueryCekRelevansi, cfg.QueryMaxRetries)
 	}
 	if cfg.LLMAPIKey != "rahasia-llm" || cfg.LLMModelGenerate != "gemini-uji" ||
 		cfg.LLMModelJudge != "gemini-uji-kecil" || cfg.LLMTimeout != 45*time.Second {
@@ -213,6 +253,13 @@ func TestLoadMenolakEnvTidakSah(t *testing.T) {
 		{"RRF_K", "-1", "minimal 1"},
 		{"RETRIEVAL_MIN_SCORE_VECTOR", "NaN", "berhingga"},
 		{"RETRIEVAL_MIN_SCORE_BM25", "Inf", "berhingga"},
+		{"RETRIEVAL_RERANK_K", "0", "minimal 1"},
+		{"RETRIEVAL_MODE", "bm25", "hybrid atau vektor"},
+		{"RETRIEVAL_FILTER_STATUS", "mungkin", "boolean"},
+		{"QUERY_REWRITE", "kadang", "boolean"},
+		{"QUERY_RELEVANCE_CHECK", "mungkin", "boolean"},
+		{"QUERY_MAX_RETRIES", "-1", "minimal 0"},
+		{"QUERY_MAX_RETRIES", "3", "maksimal 2"},
 		{"QDRANT_URL", "bukan-url", "tidak sah"},
 		{"LLM_TIMEOUT", "0", "lebih dari nol"},
 		{"RATE_LIMIT_CHAT_PER_MINUTE", "0", "minimal 1"},

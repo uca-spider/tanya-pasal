@@ -708,6 +708,78 @@ def test_jalankan_penuh_menggabungkan_metrik_dan_menilai_dalam_cakupan() -> None
     assert rincian_x1["jawaban"] == "Maaf, aturan tidak ditemukan."
 
 
+def test_jalankan_penuh_mengambil_pasal_rujukan_yang_dikutip_di_luar_retrieve() -> None:
+    butir = ButirTes(
+        id="q1",
+        pertanyaan="Apa isi rujukan?",
+        pasal_acuan=("uu-27-2026-p1",),
+        jawaban_acuan="Jawaban acuan.",
+        status_acuan=("berlaku",),
+        kategori="rujukan_silang",
+    )
+    sse = (
+        'event: token\ndata: {"teks":"Klaim [[pasal:uu-27-2026-p2]]."}\n\n'
+        'event: selesai\ndata: {"pasal_ids":["uu-27-2026-p2"],"ditolak":false}\n\n'
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        jalur = request.url.path
+        if jalur == "/api/retrieve":
+            return httpx.Response(
+                200,
+                json={
+                    "ditolak": False,
+                    "hasil": [{"pasal_id": "uu-27-2026-p1", "status": "berlaku"}],
+                },
+            )
+        if jalur == "/api/chat":
+            return httpx.Response(200, content=sse.encode("utf-8"))
+        if jalur in ("/api/pasal/uu-27-2026-p1", "/api/pasal/uu-27-2026-p2"):
+            pasal_id = jalur.rsplit("/", 1)[-1]
+            return httpx.Response(
+                200,
+                json={
+                    "id": pasal_id,
+                    "status": "berlaku",
+                    "nomor_pasal": pasal_id.rsplit("-p", 1)[-1],
+                    "teks": f"Teks {pasal_id}.",
+                    "peraturan": {
+                        "jenis": "UU",
+                        "nomor": 27,
+                        "tahun": 2026,
+                        "judul": "Pelindungan Ketenagakerjaan",
+                    },
+                },
+            )
+        return httpx.Response(404, json={"error": "tidak ada"})
+
+    class _PenilaiPerekam:
+        def __init__(self) -> None:
+            self.ids: tuple[str, ...] = ()
+
+        def nilai_butir(
+            self,
+            butir: ButirTes,
+            jawaban: str,
+            konteks: list[KonteksPasal],
+            kutipan: tuple[str, ...],
+        ) -> PenilaianJawaban:
+            self.ids = tuple(k.id for k in konteks)
+            return PenilaianJawaban(
+                relevansi=1.0,
+                klaim=(("klaim", True),),
+                sitasi=(("uu-27-2026-p2", "klaim", True),),
+                status=(("uu-27-2026-p2", True, "berlaku"),),
+            )
+
+    penilai = _PenilaiPerekam()
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    hasil = jalankan_penuh(client, [butir], "http://api.test", penilai, tidur=lambda _: None)
+    assert penilai.ids == ("uu-27-2026-p1", "uu-27-2026-p2")
+    assert hasil["metrik"]["faithfulness"] == 1.0
+    assert hasil["metrik"]["akurasi_sitasi"] == 1.0
+
+
 def test_jalankan_penuh_memberi_nol_bila_dalam_cakupan_ditolak_chat() -> None:
     butir = _butir("q1")
     sse = (
@@ -750,6 +822,71 @@ def test_jalankan_penuh_memberi_nol_bila_dalam_cakupan_ditolak_chat() -> None:
     assert rincian["answer_relevancy"] == 0.0
     assert rincian["akurasi_sitasi"] == 0.0
     assert rincian["akurasi_pernyataan_status"] == 0.0
+
+
+def test_jalankan_penuh_menerapkan_jeda_antar_butir() -> None:
+    sse = (
+        'event: token\ndata: {"teks":"Jawaban [[pasal:uu-27-2026-p1]]."}\n\n'
+        'event: selesai\ndata: {"pasal_ids":["uu-27-2026-p1"],"ditolak":false}\n\n'
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        jalur = request.url.path
+        if jalur == "/api/retrieve":
+            return httpx.Response(
+                200,
+                json={
+                    "ditolak": False,
+                    "hasil": [{"pasal_id": "uu-27-2026-p1", "status": "berlaku"}],
+                },
+            )
+        if jalur == "/api/chat":
+            return httpx.Response(200, content=sse.encode("utf-8"))
+        if jalur == "/api/pasal/uu-27-2026-p1":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "uu-27-2026-p1",
+                    "status": "berlaku",
+                    "nomor_pasal": "1",
+                    "teks": "Teks pasal.",
+                    "peraturan": {
+                        "jenis": "UU",
+                        "nomor": 27,
+                        "tahun": 2026,
+                        "judul": "Pelindungan Ketenagakerjaan",
+                    },
+                },
+            )
+        return httpx.Response(404, json={"error": "tidak ada"})
+
+    class _PenilaiSatu:
+        def nilai_butir(
+            self,
+            butir: ButirTes,
+            jawaban: str,
+            konteks: list[KonteksPasal],
+            kutipan: tuple[str, ...],
+        ) -> PenilaianJawaban:
+            return PenilaianJawaban(
+                relevansi=1.0,
+                klaim=(("klaim", True),),
+                sitasi=(("uu-27-2026-p1", "klaim", True),),
+                status=(("uu-27-2026-p1", True, "berlaku"),),
+            )
+
+    jeda_dicatat: list[float] = []
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    hasil = jalankan_penuh(
+        client,
+        [_butir("q1"), _butir("q2"), _butir("q3")],
+        "http://api.test",
+        _PenilaiSatu(),
+        tidur=jeda_dicatat.append,
+        jeda=2.5,
+    )
+    assert jeda_dicatat == [2.5, 2.5]
+    assert hasil["metrik"]["jumlah_dinilai_jawaban"] == 3
 
 
 def test_main_mode_penuh_tanpa_api_key_gagal(
