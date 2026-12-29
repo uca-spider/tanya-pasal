@@ -76,22 +76,39 @@ func run() error {
 		return fmt.Errorf("klien embedding: %w", err)
 	}
 
-	bm25 := retrieval.NewPencariBM25Postgres(pool)
-	vektor := retrieval.NewPencariVektorQdrant(qdrantClient, embedder, cfg.QdrantCollection)
-	layanan, err := retrieval.NewLayanan(bm25, vektor, retrieval.KonfigurasiRetrieval{
-		TopK:         cfg.RetrievalTopK,
-		FinalK:       cfg.RetrievalFinalK,
-		RRFK:         cfg.RRFK,
-		MinScoreBM25: cfg.MinScoreBM25,
-		MinScoreVek:  cfg.MinScoreVector,
-	})
-	if err != nil {
-		return fmt.Errorf("layanan retrieval: %w", err)
-	}
-
 	toko, err := store.New(pool)
 	if err != nil {
 		return fmt.Errorf("store postgres: %w", err)
+	}
+
+	bm25 := retrieval.NewPencariBM25Postgres(pool)
+	vektor := retrieval.NewPencariVektorQdrant(qdrantClient, embedder, cfg.QdrantCollection)
+	opsiRetrieval := []retrieval.OpsiLayanan{}
+	if cfg.RerankerURL != "" {
+		reranker, errReranker := retrieval.NewRerankerClient(
+			cfg.RerankerURL, cfg.RerankerTimeout,
+		)
+		if errReranker != nil {
+			return fmt.Errorf("klien reranker: %w", errReranker)
+		}
+		opsiRetrieval = append(
+			opsiRetrieval,
+			retrieval.DenganReranker(reranker, toko, cfg.RerankerMinScore),
+		)
+		logger.Info("reranker aktif", "url", cfg.RerankerURL, "min_score", cfg.RerankerMinScore)
+	}
+	layanan, err := retrieval.NewLayanan(bm25, vektor, retrieval.KonfigurasiRetrieval{
+		Mode:         retrieval.ModeRetrieval(cfg.RetrievalMode),
+		TopK:         cfg.RetrievalTopK,
+		FinalK:       cfg.RetrievalFinalK,
+		RerankK:      cfg.RetrievalRerankK,
+		RRFK:         cfg.RRFK,
+		MinScoreBM25: cfg.MinScoreBM25,
+		MinScoreVek:  cfg.MinScoreVector,
+		FilterStatus: cfg.FilterStatus,
+	}, opsiRetrieval...)
+	if err != nil {
+		return fmt.Errorf("layanan retrieval: %w", err)
 	}
 	var generator llm.Generator
 	if cfg.LLMAPIKey != "" {
@@ -103,7 +120,14 @@ func run() error {
 		}
 		generator = gemini
 	}
-	layananChat, err := query.NewLayanan(layanan, toko, generator, toko, logger)
+	layananChat, err := query.NewLayanan(
+		layanan, toko, generator, toko, logger,
+		query.DenganKonfigurasiQuery(query.KonfigurasiQuery{
+			Rewrite:      cfg.QueryRewrite,
+			CekRelevansi: cfg.QueryCekRelevansi,
+			MaksUlang:    cfg.QueryMaxRetries,
+		}),
+	)
 	if err != nil {
 		return fmt.Errorf("layanan chat: %w", err)
 	}

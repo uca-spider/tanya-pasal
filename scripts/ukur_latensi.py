@@ -165,12 +165,25 @@ def jalankan(
     if not pertanyaan_retrieve or not pertanyaan_chat:
         raise ValueError("daftar pertanyaan tidak boleh kosong")
 
+    if jumlah_retrieve < 0 or jumlah_chat < 0:
+        raise ValueError("jumlah pengukuran tidak boleh negatif")
+
     # Pemanasan retrieval: pastikan embedding server dan koneksi DB sudah panas.
     ukur_retrieve(client, api_url, pertanyaan_retrieve[0])
     latensi_retrieve: list[float] = []
     for i in range(jumlah_retrieve):
         pertanyaan = pertanyaan_retrieve[i % len(pertanyaan_retrieve)]
         latensi_retrieve.append(ukur_retrieve(client, api_url, pertanyaan))
+
+    hasil: dict[str, Any] = {
+        "waktu": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "api_url": api_url,
+        "jumlah_retrieve": jumlah_retrieve,
+        "retrieve_ms": ringkas(latensi_retrieve),
+    }
+    if jumlah_chat == 0:
+        # Pengukuran TTFT butuh kuota LLM; retrieval tetap bisa diukur tanpa LLM.
+        return hasil
 
     # Pemanasan chat: panggilan pertama tidak dihitung (cold start diabaikan).
     ukur_ttft(client, api_url, pertanyaan_chat[0])
@@ -179,13 +192,23 @@ def jalankan(
         pertanyaan = pertanyaan_chat[i % len(pertanyaan_chat)]
         latensi_ttft.append(ukur_ttft(client, api_url, pertanyaan))
 
+    hasil["jumlah_chat"] = jumlah_chat
+    hasil["ttft_ms"] = ringkas(latensi_ttft)
+    return hasil
+
+
+def _ringkas_konfigurasi() -> dict[str, Any]:
+    """Snapshot konfigurasi non-rahasia agar hasil latensi bisa dibedakan."""
+
+    def env(kunci: str) -> str:
+        return os.environ.get(kunci, "").strip()
+
     return {
-        "waktu": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "api_url": api_url,
-        "jumlah_retrieve": jumlah_retrieve,
-        "retrieve_ms": ringkas(latensi_retrieve),
-        "jumlah_chat": jumlah_chat,
-        "ttft_ms": ringkas(latensi_ttft),
+        "retrieval_mode": env("RETRIEVAL_MODE") or "hybrid",
+        "filter_status": env("RETRIEVAL_FILTER_STATUS") or "true",
+        "reranker_aktif": bool(env("RERANKER_URL")),
+        "query_rewrite": env("QUERY_REWRITE") or "true",
+        "query_relevance_check": env("QUERY_RELEVANCE_CHECK") or "true",
     }
 
 
@@ -210,6 +233,7 @@ def main(argv: list[str] | None = None) -> int:
                 argumen.jumlah_retrieve,
                 argumen.jumlah_chat,
             )
+        hasil["konfigurasi"] = _ringkas_konfigurasi()
         argumen.output.mkdir(parents=True, exist_ok=True)
         waktu = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         path = argumen.output / f"latensi-{waktu}.json"
@@ -219,7 +243,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print(f"Retrieval  ({argumen.jumlah_retrieve} panggilan): {hasil['retrieve_ms']}")
-    print(f"TTFT chat  ({argumen.jumlah_chat} panggilan): {hasil['ttft_ms']}")
+    if "ttft_ms" in hasil:
+        print(f"TTFT chat  ({argumen.jumlah_chat} panggilan): {hasil['ttft_ms']}")
+    else:
+        print("TTFT chat  : dilewati (--jumlah-chat 0)")
     print(f"Hasil disimpan ke: {path}")
     return 0
 

@@ -3,8 +3,9 @@ package llm
 import "strings"
 
 const (
-	awalanSitasi  = "[[pasal:"
-	penutupSitasi = "]]"
+	awalanSitasi   = "[[pasal:"
+	penutupSitasi  = "]]"
+	batasPanjangID = 64
 )
 
 // FormatSitasi membentuk penanda sitasi kanonik untuk satu pasal_id.
@@ -17,7 +18,8 @@ func FormatSitasi(pasalID string) string {
 // Hanya pasal_id yang ada di himpunan diizinkan yang diteruskan ke keluaran.
 // Penanda dengan id di luar konteks dibuang dan dilaporkan lewat laporTidakSah.
 // Saringan menahan potongan penanda yang belum lengkap supaya penanda yang
-// terbelah antar-chunk tetap dikenali.
+// terbelah antar-chunk tetap dikenali. Penanda yang ditulis LLM dengan tanda
+// penutup rusak tetap diselamatkan id-nya selama id itu ada di konteks.
 type SaringanSitasi struct {
 	diizinkan     map[string]struct{}
 	laporTidakSah func(pasalID string)
@@ -67,13 +69,9 @@ func (s *SaringanSitasi) Tulis(potongan string) string {
 		}
 
 		if strings.HasPrefix(s.buf, awalanSitasi) {
-			akhir := strings.Index(s.buf[len(awalanSitasi):], penutupSitasi)
-			if akhir < 0 {
+			if !s.prosesPenanda(&keluaran) {
 				break
 			}
-			id := s.buf[len(awalanSitasi) : len(awalanSitasi)+akhir]
-			s.buf = s.buf[len(awalanSitasi)+akhir+len(penutupSitasi):]
-			s.proses(id, &keluaran)
 			continue
 		}
 
@@ -89,6 +87,61 @@ func (s *SaringanSitasi) Tulis(potongan string) string {
 	return keluaran.String()
 }
 
+// prosesPenanda memproses buffer yang diawali awalanSitasi. Mengembalikan
+// false bila penanda belum lengkap dan harus menunggu potongan berikutnya.
+func (s *SaringanSitasi) prosesPenanda(keluaran *strings.Builder) bool {
+	setelah := s.buf[len(awalanSitasi):]
+	akhir := 0
+	for akhir < len(setelah) && isIDChar(setelah[akhir]) {
+		akhir++
+	}
+	if akhir == len(setelah) {
+		// Id bisa saja terpotong di batas chunk. Tunggu sampai karakter
+		// berikutnya atau penutup datang.
+		return false
+	}
+
+	mentah := setelah[:akhir]
+	sisa := setelah[akhir:]
+	if strings.HasPrefix(sisa, penutupSitasi) {
+		s.buf = sisa[len(penutupSitasi):]
+		s.proses(mentah, keluaran)
+		return true
+	}
+	if sisa == "]" {
+		// Bisa jadi karakter pertama dari penutup "]]" yang terbelah antar-chunk.
+		return false
+	}
+
+	// Penanda rusak: id valid tetapi tidak langsung diikuti "]]". Selamatkan
+	// id bila ada di konteks, lalu biarkan sisa teks diproses biasa. Satu "]"
+	// yatim ikut dibuang karena jelas bagian dari penanda yang rusak.
+	potong := akhir
+	if strings.HasPrefix(sisa, "]") {
+		potong++
+	}
+	if akhir > 0 {
+		id := strings.ToLower(mentah)
+		if _, ok := s.diizinkan[id]; ok {
+			s.terima(id, keluaran)
+			s.buf = setelah[potong:]
+			return true
+		}
+		if s.laporTidakSah != nil {
+			s.laporTidakSah(mentah)
+		}
+		s.buf = setelah[potong:]
+		return true
+	}
+
+	// "[[pasal:" diikuti karakter non-id yang bukan penutup; buang awalannya.
+	if s.laporTidakSah != nil {
+		s.laporTidakSah(mentah)
+	}
+	s.buf = setelah[akhir:]
+	return true
+}
+
 // Selesai mengosongkan sisa buffer di akhir aliran. Penanda yang terpotong
 // tanpa penutup dibuang sebagai sitasi tidak sah.
 func (s *SaringanSitasi) Selesai() string {
@@ -99,6 +152,9 @@ func (s *SaringanSitasi) Selesai() string {
 	s.buf = ""
 	if strings.HasPrefix(sisa, awalanSitasi) {
 		id := sisa[len(awalanSitasi):]
+		if len(id) > batasPanjangID {
+			id = id[:batasPanjangID]
+		}
 		if s.laporTidakSah != nil {
 			s.laporTidakSah(id)
 		}
@@ -115,12 +171,17 @@ func (s *SaringanSitasi) Sitasi() []string {
 }
 
 func (s *SaringanSitasi) proses(id string, keluaran *strings.Builder) {
+	id = strings.ToLower(id)
 	if _, ok := s.diizinkan[id]; !ok {
 		if s.laporTidakSah != nil {
 			s.laporTidakSah(id)
 		}
 		return
 	}
+	s.terima(id, keluaran)
+}
+
+func (s *SaringanSitasi) terima(id string, keluaran *strings.Builder) {
 	keluaran.WriteString(awalanSitasi)
 	keluaran.WriteString(id)
 	keluaran.WriteString(penutupSitasi)
@@ -128,4 +189,8 @@ func (s *SaringanSitasi) proses(id string, keluaran *strings.Builder) {
 		s.terlihat[id] = struct{}{}
 		s.sitasi = append(s.sitasi, id)
 	}
+}
+
+func isIDChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-'
 }

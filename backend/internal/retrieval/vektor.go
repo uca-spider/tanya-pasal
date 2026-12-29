@@ -34,7 +34,7 @@ func NewPencariVektorQdrant(
 
 // Cari meng-embed query dan mengambil topK titik terdekat dari Qdrant.
 func (p *PencariVektorQdrant) Cari(
-	ctx context.Context, query string, topK int,
+	ctx context.Context, query string, topK int, opsi OpsiCari,
 ) ([]model.HasilVektor, error) {
 	vektor, err := p.embedder.Embed(ctx, []string{query})
 	if err != nil {
@@ -49,12 +49,20 @@ func (p *PencariVektorQdrant) Cari(
 	}
 
 	limit := uint64(topK)
-	points, err := p.client.Query(ctx, &qdrant.QueryPoints{
+	permintaan := &qdrant.QueryPoints{
 		CollectionName: p.collection,
 		Query:          qdrant.NewQuery(queryVector...),
 		Limit:          &limit,
 		WithPayload:    qdrant.NewWithPayload(true),
-	})
+	}
+	if opsi.TanpaDicabut {
+		permintaan.Filter = &qdrant.Filter{
+			MustNot: []*qdrant.Condition{
+				qdrant.NewMatchKeyword("status", "dicabut"),
+			},
+		}
+	}
+	points, err := p.client.Query(ctx, permintaan)
 	if err != nil {
 		return nil, fmt.Errorf("retrieval vektor qdrant: %w", err)
 	}

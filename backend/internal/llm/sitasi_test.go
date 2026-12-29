@@ -67,6 +67,25 @@ func TestSaringanSitasi(t *testing.T) {
 			potongan:  []string{"a[", "b"},
 			inginTeks: "a[b",
 		},
+		{
+			nama:      "id huruf besar dinormalkan",
+			potongan:  []string{"Hak [[pasal:P1]]."},
+			inginTeks: "Hak [[pasal:p1]].",
+			inginSah:  []string{"p1"},
+		},
+		{
+			nama:       "penanda rusak satu kurung siku diselamatkan",
+			potongan:   []string{"Hak [[pasal:p1] dan lanjut"},
+			inginTeks:  "Hak [[pasal:p1]] dan lanjut",
+			inginSah:   []string{"p1"},
+			inginBuasa: nil,
+		},
+		{
+			nama:       "id asing dengan penanda rusak dibuang",
+			potongan:   []string{"A [[pasal:p9] B"},
+			inginTeks:  "A  B",
+			inginBuasa: []string{"p9"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.nama, func(t *testing.T) {

@@ -78,6 +78,38 @@ def test_ukur_ttft_gagal_bila_stream_tanpa_token() -> None:
         ukur_ttft(client, "http://api.test", "x")
 
 
+def test_jalankan_tanpa_chat_hanya_mengukur_retrieval() -> None:
+    from scripts.ukur_latensi import jalankan
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/retrieve"
+        return httpx.Response(200, json={"ditolak": True, "hasil": []})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    hasil = jalankan(client, "http://api.test", ["A?"], ["A?"], 3, 0)
+    assert hasil["jumlah_retrieve"] == 3
+    assert hasil["retrieve_ms"]["p95"] >= 0.0
+    assert "ttft_ms" not in hasil
+    assert "jumlah_chat" not in hasil
+
+
+def test_ringkas_konfigurasi_mencatat_reranker_dan_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts.ukur_latensi import _ringkas_konfigurasi
+
+    monkeypatch.setenv("RETRIEVAL_MODE", "vektor")
+    monkeypatch.setenv("RERANKER_URL", "")
+    monkeypatch.setenv("RETRIEVAL_FILTER_STATUS", "false")
+    assert _ringkas_konfigurasi() == {
+        "retrieval_mode": "vektor",
+        "filter_status": "false",
+        "reranker_aktif": False,
+        "query_rewrite": "true",
+        "query_relevance_check": "true",
+    }
+
+
 def test_muat_pertanyaan_dari_jsonl(tmp_path: Path) -> None:
     from scripts.ukur_latensi import muat_pertanyaan
 

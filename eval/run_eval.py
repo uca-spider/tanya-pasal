@@ -933,6 +933,7 @@ def jalankan_penuh(
     *,
     tidur: Callable[[float], None] = time.sleep,
     progres: Callable[[int, int, str], None] | None = None,
+    jeda: float = 0.0,
 ) -> dict[str, Any]:
     """Jalankan seluruh test set mode penuh: retrieval, /api/chat, dan judge."""
     rincian: list[dict[str, Any]] = []
@@ -962,23 +963,27 @@ def jalankan_penuh(
                 for kunci in KUNCI_METRIK_JAWABAN:
                     entri[kunci] = 0.0
             else:
-                if not respons.hasil:
-                    raise RuntimeError(f"{item.id}: retrieval kosong tetapi /api/chat menjawab")
+                # v2 boleh mengutip pasal hasil penulisan ulang kueri atau
+                # rujukan silang yang tidak muncul di /api/retrieve pertanyaan
+                # asli. Semua pasal yang dikutip tetap harus ada di database;
+                # teks aslinya diambil lewat /api/pasal/{id} agar judge menilai
+                # klaim terhadap sumber yang benar-benar dipakai jawaban.
                 konteks = [
                     panggil_pasal(client, api_url, pasal_id) for pasal_id, _ in respons.hasil
                 ]
                 peta = {k.id: k for k in konteks}
                 for pasal_id in kutipan:
                     if pasal_id not in peta:
-                        raise RuntimeError(
-                            f"{item.id}: sitasi {pasal_id} tidak ada di konteks retrieval"
-                        )
+                        konteks.append(panggil_pasal(client, api_url, pasal_id))
+                        peta[pasal_id] = konteks[-1]
                 penilaian = penilai.nilai_butir(item, chat.teks, konteks, kutipan)
                 entri.update(penilaian.metrik())
                 entri["penilaian"] = penilaian.ke_dict()
         rincian.append(entri)
         if progres is not None:
             progres(posisi, total, item.id)
+        if jeda > 0 and posisi < total:
+            tidur(jeda)
     metrik = hitung_metrik(rincian)
     metrik.update(hitung_metrik_jawaban(rincian))
     return {
@@ -993,12 +998,17 @@ def jalankan_cepat(
     client: httpx.Client,
     butir: Sequence[ButirTes],
     api_url: str,
+    *,
+    jeda: float = 0.0,
 ) -> dict[str, Any]:
     """Jalankan seluruh test set mode cepat dan kembalikan hasil lengkap."""
     rincian: list[dict[str, Any]] = []
-    for item in butir:
+    total = len(butir)
+    for posisi, item in enumerate(butir, start=1):
         respons = panggil_retrieve(client, api_url, item.pertanyaan)
         rincian.append(evaluasi_butir(item, respons))
+        if jeda > 0 and posisi < total:
+            time.sleep(jeda)
     return {
         "mode": "cepat",
         "api_url": api_url,
@@ -1036,6 +1046,26 @@ def _cetak_ringkasan(metrik: Mapping[str, Any], path: Path) -> None:
     print(f"Hasil disimpan ke        : {path}")
 
 
+def _ringkas_konfigurasi() -> dict[str, Any]:
+    """Snapshot konfigurasi non-rahasia untuk menandai hasil eksperimen."""
+
+    def env(kunci: str) -> str:
+        return os.environ.get(kunci, "").strip()
+
+    return {
+        "retrieval_mode": env("RETRIEVAL_MODE") or "hybrid",
+        "filter_status": env("RETRIEVAL_FILTER_STATUS") or "true",
+        "retrieval_top_k": env("RETRIEVAL_TOP_K"),
+        "retrieval_final_k": env("RETRIEVAL_FINAL_K"),
+        "retrieval_rerank_k": env("RETRIEVAL_RERANK_K"),
+        "reranker_aktif": bool(env("RERANKER_URL")),
+        "reranker_min_score": env("RERANKER_MIN_SCORE"),
+        "query_rewrite": env("QUERY_REWRITE") or "true",
+        "query_relevance_check": env("QUERY_RELEVANCE_CHECK") or "true",
+        "query_max_retries": env("QUERY_MAX_RETRIES"),
+    }
+
+
 def _cetak_progres(posisi: int, total: int, butir_id: str) -> None:
     print(f"[{posisi}/{total}] {butir_id}", file=sys.stderr, flush=True)
 
@@ -1050,14 +1080,27 @@ def main(argv: list[str] | None = None) -> int:
         "--api-url",
         default=os.environ.get("API_URL", "http://localhost:8000"),
     )
+    parser.add_argument(
+        "--label",
+        default="",
+        help="label konfigurasi eksperimen yang disimpan bersama hasil",
+    )
+    parser.add_argument(
+        "--jeda",
+        type=float,
+        default=float(os.environ.get("EVAL_JEDA", "0") or 0),
+        help="jeda detik antar-butir agar tidak melewati batas laju API",
+    )
     args = parser.parse_args(argv)
 
     try:
+        if args.jeda < 0:
+            raise ValueError("--jeda tidak boleh negatif")
         butir = muat_testset(args.testset)
         api_url = args.api_url.rstrip("/")
         if args.mode == "cepat":
             with httpx.Client(timeout=30.0) as client:
-                hasil = jalankan_cepat(client, butir, api_url)
+                hasil = jalankan_cepat(client, butir, api_url, jeda=args.jeda)
         else:
             api_key = os.environ.get("LLM_API_KEY", "").strip()
             model_judge = os.environ.get("LLM_MODEL_JUDGE", "").strip()
@@ -1070,7 +1113,18 @@ def main(argv: list[str] | None = None) -> int:
                 httpx.Client(timeout=60.0) as klien_judge,
             ):
                 penilai = PenilaiGemini(api_key, model_judge, klien_judge)
-                hasil = jalankan_penuh(klien_chat, butir, api_url, penilai, progres=_cetak_progres)
+                hasil = jalankan_penuh(
+                    klien_chat,
+                    butir,
+                    api_url,
+                    penilai,
+                    progres=_cetak_progres,
+                    jeda=args.jeda,
+                )
+        label = args.label.strip() or os.environ.get("EVAL_LABEL", "").strip()
+        if label:
+            hasil["label"] = label
+        hasil["konfigurasi"] = _ringkas_konfigurasi()
         path = simpan_hasil(hasil, args.output, waktu=datetime.now(UTC))
     except Exception as exc:  # noqa: BLE001 - CLI harus gagal dengan pesan jelas
         print(f"GAGAL: {exc}", file=sys.stderr)

@@ -46,7 +46,7 @@ func TestPencariVektorQdrantMengirimQueryDanMembacaPayload(t *testing.T) {
 	embedder := &fakeEmbedder{hasil: [][]float64{{0.5, -0.25}}}
 	pencari := NewPencariVektorQdrant(client, embedder, "pasal")
 
-	hasil, err := pencari.Cari(context.Background(), "pesangon", 7)
+	hasil, err := pencari.Cari(context.Background(), "pesangon", 7, OpsiCari{})
 	if err != nil {
 		t.Fatalf("Cari error = %v", err)
 	}
@@ -74,6 +74,34 @@ func TestPencariVektorQdrantMengirimQueryDanMembacaPayload(t *testing.T) {
 	vektor := client.request.GetQuery().GetNearest().GetDense().GetData()
 	if len(vektor) != 2 || vektor[0] != 0.5 || vektor[1] != -0.25 {
 		t.Errorf("vektor query = %v", vektor)
+	}
+}
+
+func TestPencariVektorQdrantMemasangFilterStatusTanpaDicabut(t *testing.T) {
+	client := &qdrantPalsu{points: []*qdrant.ScoredPoint{
+		pointUji("uuid-1", 0.82, map[string]*qdrant.Value{
+			"pasal_id": qdrant.NewValueString("uu-27-2026-p156"),
+			"status":   qdrant.NewValueString("berlaku"),
+		}),
+	}}
+	embedder := &fakeEmbedder{hasil: [][]float64{{0.5}}}
+	pencari := NewPencariVektorQdrant(client, embedder, "pasal")
+
+	if _, err := pencari.Cari(
+		context.Background(), "pesangon", 5, OpsiCari{TanpaDicabut: true},
+	); err != nil {
+		t.Fatalf("Cari error = %v", err)
+	}
+	if client.request.GetFilter() == nil {
+		t.Fatal("filter Qdrant harus dipasang")
+	}
+	daftar := client.request.GetFilter().GetMustNot()
+	if len(daftar) != 1 {
+		t.Fatalf("must_not = %+v, mau 1 kondisi", daftar)
+	}
+	field := daftar[0].GetField()
+	if field == nil || field.GetKey() != "status" || field.GetMatch().GetKeyword() != "dicabut" {
+		t.Errorf("kondisi must_not = %+v", daftar[0])
 	}
 }
 
@@ -126,7 +154,7 @@ func TestPencariVektorQdrantMenolakPayloadDanError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.nama, func(t *testing.T) {
 			pencari := NewPencariVektorQdrant(tt.qdrant, tt.embedder, "pasal")
-			_, err := pencari.Cari(context.Background(), "x", 5)
+			_, err := pencari.Cari(context.Background(), "x", 5, OpsiCari{})
 			if err == nil || !strings.Contains(err.Error(), tt.pesan) {
 				t.Fatalf("error = %v, mau mengandung %q", err, tt.pesan)
 			}

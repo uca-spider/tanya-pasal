@@ -78,3 +78,30 @@ func (g *Gemini) Alirkan(
 	}
 	return nil
 }
+
+// Hasilkan meminta satu keluaran teks non-streaming dari Gemini, dipakai untuk
+// tugas bantu seperti rewrite kueri dan cek relevansi.
+func (g *Gemini) Hasilkan(ctx context.Context, permintaan Permintaan) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, g.timeout)
+	defer cancel()
+
+	suhu := float32(0)
+	konfigurasi := &genai.GenerateContentConfig{
+		SystemInstruction: genai.NewContentFromText(permintaan.Sistem, genai.RoleUser),
+		Temperature:       &suhu,
+	}
+	resp, err := g.client.Models.GenerateContent(
+		ctx, g.model, genai.Text(permintaan.Pengguna), konfigurasi,
+	)
+	if err != nil {
+		return "", fmt.Errorf("llm gemini: hasilkan konten: %w", err)
+	}
+	if resp == nil {
+		return "", errors.New("llm gemini: respons kosong")
+	}
+	teks := resp.Text()
+	if teks == "" {
+		return "", errors.New("llm gemini: tidak ada teks yang dihasilkan")
+	}
+	return teks, nil
+}
