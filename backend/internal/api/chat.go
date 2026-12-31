@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,15 +49,21 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sesi, err := h.layananChat.Siapkan(r.Context(), req.Query)
+	prepareCtx, batal := context.WithTimeout(r.Context(), h.chatPrepareTimeout)
+	sesi, err := h.layananChat.Siapkan(prepareCtx, req.Query)
+	batal()
+	logger := loggerUntukRequest(r, h.logger)
 	if err != nil {
 		switch {
 		case errors.Is(err, query.ErrPertanyaanKosong):
 			tulisJSON(w, http.StatusBadRequest, errorResponse{Error: "query tidak boleh kosong"})
 		case errors.Is(err, query.ErrLLMBelumDikonfigurasi):
 			tulisJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "layanan LLM belum dikonfigurasi"})
+		case errors.Is(err, context.DeadlineExceeded):
+			logger.Error("siapkan chat melewati batas waktu", "error", err)
+			tulisJSON(w, http.StatusGatewayTimeout, errorResponse{Error: "pemrosesan pertanyaan melewati batas waktu"})
 		default:
-			h.logger.Error("siapkan chat gagal", "error", err)
+			logger.Error("siapkan chat gagal", "error", err)
 			tulisJSON(w, http.StatusInternalServerError, errorResponse{Error: "gagal memproses pertanyaan"})
 		}
 		return
@@ -68,7 +75,7 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
@@ -79,10 +86,10 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if r.Context().Err() != nil {
-			h.logger.Info("klien memutus koneksi chat", "error", r.Context().Err())
+			logger.Info("klien memutus koneksi chat", "error", r.Context().Err())
 			return
 		}
-		h.logger.Error("chat gagal", "error", err)
+		logger.Error("chat gagal", "error", err)
 		_ = tulisSSE(w, flusher, "error", errorResponse{Error: "gagal menghasilkan jawaban"})
 		return
 	}
@@ -94,7 +101,7 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 		PasalIDs: ids,
 		Ditolak:  hasil.Ditolak,
 	}); err != nil {
-		h.logger.Warn("gagal menulis event selesai", "error", err)
+		logger.Warn("gagal menulis event selesai", "error", err)
 	}
 }
 

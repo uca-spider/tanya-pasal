@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/uca-spider/tanya-pasal/backend/internal/model"
 )
@@ -162,32 +161,38 @@ func (l *Layanan) Ambil(ctx context.Context, query string, finalK int) (model.Ha
 		}
 		resVektor = data
 	} else {
+		ctxCari, batal := context.WithCancel(ctx)
+		defer batal()
 		chBM25 := make(chan hasilJalur[model.HasilBM25], 1)
 		chVektor := make(chan hasilJalur[model.HasilVektor], 1)
-		var wg sync.WaitGroup
-		wg.Add(2)
 		go func() {
-			defer wg.Done()
-			data, err := l.bm25.Cari(ctx, query, l.cfg.TopK, opsi)
+			data, err := l.bm25.Cari(ctxCari, query, l.cfg.TopK, opsi)
 			chBM25 <- hasilJalur[model.HasilBM25]{data: data, err: err}
 		}()
 		go func() {
-			defer wg.Done()
-			data, err := l.vektor.Cari(ctx, query, l.cfg.TopK, opsi)
+			data, err := l.vektor.Cari(ctxCari, query, l.cfg.TopK, opsi)
 			chVektor <- hasilJalur[model.HasilVektor]{data: data, err: err}
 		}()
-		wg.Wait()
 
-		resBM := <-chBM25
-		if resBM.err != nil {
-			return model.HasilRetrieval{}, fmt.Errorf("retrieval jalur bm25: %w", resBM.err)
+		for selesai := 0; selesai < 2; selesai++ {
+			select {
+			case resBM := <-chBM25:
+				if resBM.err != nil {
+					batal()
+					return model.HasilRetrieval{}, fmt.Errorf("retrieval jalur bm25: %w", resBM.err)
+				}
+				resBM25 = resBM.data
+			case resVek := <-chVektor:
+				if resVek.err != nil {
+					batal()
+					return model.HasilRetrieval{}, fmt.Errorf("retrieval jalur vektor: %w", resVek.err)
+				}
+				resVektor = resVek.data
+			case <-ctx.Done():
+				batal()
+				return model.HasilRetrieval{}, fmt.Errorf("retrieval dibatalkan: %w", ctx.Err())
+			}
 		}
-		resBM25 = resBM.data
-		resVek := <-chVektor
-		if resVek.err != nil {
-			return model.HasilRetrieval{}, fmt.Errorf("retrieval jalur vektor: %w", resVek.err)
-		}
-		resVektor = resVek.data
 	}
 
 	if tanpaDicabut {

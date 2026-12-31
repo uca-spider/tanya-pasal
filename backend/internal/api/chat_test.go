@@ -295,6 +295,9 @@ func TestChatRateLimitMengembalikan429(t *testing.T) {
 	if rec.Header().Get("Retry-After") == "" {
 		t.Error("Retry-After harus diisi")
 	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Error("429 harus no-store")
+	}
 	if !strings.Contains(rec.Body.String(), `"error"`) {
 		t.Errorf("body = %s", rec.Body.String())
 	}
@@ -319,7 +322,8 @@ func TestChatRateLimitMemakaiHeaderProxy(t *testing.T) {
 	})
 	newReq := func(ip string) *http.Request {
 		req := httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader(`{"query":"cuti"}`))
-		req.Header.Set("CF-Connecting-IP", ip)
+		req.RemoteAddr = "10.0.0.1:1234"
+		req.Header.Set("X-Forwarded-For", ip)
 		return req
 	}
 	rec1 := httptest.NewRecorder()
@@ -385,9 +389,11 @@ func TestIPKlien(t *testing.T) {
 		xff        string
 		ingin      string
 	}{
-		{"CF diutamakan", "10.0.0.1:1234", "198.51.100.10", "203.0.113.9", "198.51.100.10"},
-		{"XFF pertama", "10.0.0.1:1234", "", "203.0.113.9, 10.0.0.2", "203.0.113.9"},
-		{"XFF kosong", "10.0.0.1:1234", "", " , 10.0.0.2", "10.0.0.1"},
+		{"CF diabaikan tanpa XFF", "10.0.0.1:1234", "198.51.100.10", "", "10.0.0.1"},
+		{"CF diabaikan bila ada XFF", "10.0.0.1:1234", "198.51.100.10", "203.0.113.9", "203.0.113.9"},
+		{"XFF paling kanan", "10.0.0.1:1234", "", "203.0.113.9, 198.51.100.7", "198.51.100.7"},
+		{"XFF kiri palsu tidak dipakai", "10.0.0.1:1234", "", "1.2.3.4, 198.51.100.7", "198.51.100.7"},
+		{"XFF kanan tidak sah dilewati", "10.0.0.1:1234", "", "203.0.113.9, bukan-ip", "203.0.113.9"},
 		{"RemoteAddr host port", "10.0.0.1:1234", "", "", "10.0.0.1"},
 		{"RemoteAddr tanpa port", "10.0.0.1", "", "", "10.0.0.1"},
 		{"RemoteAddr kosong", "", "", "", "tidak-diketahui"},

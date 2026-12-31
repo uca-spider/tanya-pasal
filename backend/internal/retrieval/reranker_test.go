@@ -114,3 +114,23 @@ func TestRerankerClientMenghormatiTimeout(t *testing.T) {
 		t.Fatalf("error = %v, mau timeout", err)
 	}
 }
+
+func TestRerankerClientRedaksiKunciDiError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := server.URL + "/rerank?key=rahasia-model-key"
+	server.Close()
+	klien, err := NewRerankerClient(url, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = klien.Nilai(context.Background(), "cuti", []string{"satu"})
+	if err == nil {
+		t.Fatal("mau error koneksi")
+	}
+	if strings.Contains(err.Error(), "rahasia-model-key") || strings.Contains(err.Error(), "key=") {
+		t.Fatalf("error membocorkan kunci: %v", err)
+	}
+	if !strings.Contains(err.Error(), "/rerank") {
+		t.Errorf("error = %v, mau tetap menyebut path", err)
+	}
+}

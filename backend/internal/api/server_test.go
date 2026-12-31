@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,8 +11,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/uca-spider/tanya-pasal/backend/internal/model"
+	"github.com/uca-spider/tanya-pasal/backend/internal/query"
 	"github.com/uca-spider/tanya-pasal/backend/internal/retrieval"
 )
 
@@ -202,4 +205,181 @@ func TestRetrieveTanpaLayanan(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, mau 500", rec.Code)
 	}
+}
+
+type layananAmbilCtx struct{}
+
+func (l *layananAmbilCtx) Ambil(
+	ctx context.Context, _ string, _ int,
+) (model.HasilRetrieval, error) {
+	<-ctx.Done()
+	return model.HasilRetrieval{}, ctx.Err()
+}
+
+func TestRetrieveTimeoutMengembalikan504(t *testing.T) {
+	handler := NewHandler(Deps{
+		Retrieval:       &layananAmbilCtx{},
+		RetrieveTimeout: 5 * time.Millisecond,
+		Logger:          loggerBisu(),
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/retrieve",
+		strings.NewReader(`{"query":"pesangon"}`))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusGatewayTimeout {
+		t.Fatalf("status = %d, mau 504, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Error("respons error harus no-store")
+	}
+}
+
+func TestRetrieveRateLimitPerIPDanGlobal(t *testing.T) {
+	t.Run("per IP", func(t *testing.T) {
+		handler := NewHandler(Deps{
+			Retrieval:                       &layananPalsu{},
+			RateLimitRetrievePerMenit:       1,
+			RateLimitRetrieveBurst:          1,
+			RateLimitGlobalRetrievePerMenit: 100,
+			RateLimitGlobalRetrieveBurst:    100,
+			Logger:                          loggerBisu(),
+		})
+		kirim := func(ip string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPost, "/api/retrieve",
+				strings.NewReader(`{"query":"pesangon"}`))
+			req.RemoteAddr = ip + ":1234"
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			return rec
+		}
+		if rec := kirim("203.0.113.1"); rec.Code != http.StatusOK {
+			t.Fatalf("permintaan 1 status = %d", rec.Code)
+		}
+		if rec := kirim("203.0.113.1"); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("permintaan 2 status = %d, mau 429", rec.Code)
+		}
+		if rec := kirim("203.0.113.2"); rec.Code != http.StatusOK {
+			t.Fatalf("IP lain status = %d, mau 200", rec.Code)
+		}
+	})
+
+	t.Run("global", func(t *testing.T) {
+		handler := NewHandler(Deps{
+			Retrieval:                       &layananPalsu{},
+			RateLimitRetrievePerMenit:       100,
+			RateLimitRetrieveBurst:          100,
+			RateLimitGlobalRetrievePerMenit: 1,
+			RateLimitGlobalRetrieveBurst:    1,
+			Logger:                          loggerBisu(),
+		})
+		kirim := func(ip string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPost, "/api/retrieve",
+				strings.NewReader(`{"query":"pesangon"}`))
+			req.RemoteAddr = ip + ":1234"
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			return rec
+		}
+		if rec := kirim("203.0.113.1"); rec.Code != http.StatusOK {
+			t.Fatalf("permintaan 1 status = %d", rec.Code)
+		}
+		if rec := kirim("203.0.113.2"); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("permintaan global 2 status = %d, mau 429", rec.Code)
+		}
+	})
+}
+
+type layananChatBlokir struct{}
+
+func (l *layananChatBlokir) Siapkan(
+	ctx context.Context, _ string,
+) (query.Sesi, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestChatPrepareTimeoutMengembalikan504(t *testing.T) {
+	handler := NewHandler(Deps{
+		Chat:               &layananChatBlokir{},
+		ChatPrepareTimeout: 5 * time.Millisecond,
+		Logger:             loggerBisu(),
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/chat",
+		strings.NewReader(`{"query":"cuti"}`))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusGatewayTimeout {
+		t.Fatalf("status = %d, mau 504, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRequestIDDanAccessLogStruktur(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	handler := NewHandler(Deps{
+		Retrieval: &layananPalsu{hasil: model.HasilRetrieval{
+			Query: "rahasia pengguna",
+			Hasil: []model.HasilPeringkat{},
+		}},
+		Logger: logger,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/retrieve?debug=1",
+		strings.NewReader(`{"query":"rahasia pengguna"}`))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	id := rec.Header().Get("X-Request-ID")
+	if id == "" {
+		t.Fatal("X-Request-ID harus diisi")
+	}
+	baris := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(baris) != 1 {
+		t.Fatalf("jumlah log = %d, isi = %s", len(baris), buf.String())
+	}
+	var entri map[string]any
+	if err := json.Unmarshal([]byte(baris[0]), &entri); err != nil {
+		t.Fatalf("log bukan JSON: %v", err)
+	}
+	if entri["msg"] != "akses" || entri["path"] != "/api/retrieve" ||
+		entri["request_id"] != id || entri["status"] != float64(http.StatusOK) {
+		t.Errorf("entri log = %+v", entri)
+	}
+	if strings.Contains(buf.String(), "rahasia") {
+		t.Errorf("teks query bocor ke log: %s", buf.String())
+	}
+}
+
+func TestCacheHeaderEndpoint(t *testing.T) {
+	t.Run("retrieve no-store", func(t *testing.T) {
+		handler := NewHandler(Deps{
+			Retrieval: &layananPalsu{hasil: model.HasilRetrieval{
+				Query: "pesangon",
+				Hasil: []model.HasilPeringkat{},
+			}},
+			Logger: loggerBisu(),
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/retrieve",
+			strings.NewReader(`{"query":"pesangon"}`))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("Cache-Control = %q, mau no-store", rec.Header().Get("Cache-Control"))
+		}
+	})
+
+	t.Run("pasal cache publik", func(t *testing.T) {
+		layanan := &layananPasalPalsu{pasal: pasalUji()}
+		handler := NewHandler(Deps{Pasal: layanan, Logger: loggerBisu()})
+		req := httptest.NewRequest(http.MethodGet, "/api/pasal/uu-27-2026-p156", nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d", rec.Code)
+		}
+		if rec.Header().Get("Cache-Control") != "public, max-age=300" {
+			t.Errorf("Cache-Control = %q", rec.Header().Get("Cache-Control"))
+		}
+	})
 }

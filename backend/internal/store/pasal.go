@@ -44,6 +44,8 @@ func pindaiPasal(row pemindai) (model.PasalLengkap, error) {
 
 // AmbilPasal mengambil satu pasal lengkap dengan metadata peraturannya.
 func (s *Store) AmbilPasal(ctx context.Context, id string) (model.PasalLengkap, error) {
+	ctx, batal := s.denganBatas(ctx)
+	defer batal()
 	query := `SELECT ` + kolomPasal + `
 FROM pasal p
 JOIN peraturan pr ON pr.id = p.peraturan_id
@@ -67,6 +69,8 @@ func (s *Store) AmbilKonteks(
 	if len(ids) == 0 {
 		return []model.PasalLengkap{}, nil
 	}
+	ctx, batal := s.denganBatas(ctx)
+	defer batal()
 	query := `SELECT ` + kolomPasal + `
 FROM pasal p
 JOIN peraturan pr ON pr.id = p.peraturan_id

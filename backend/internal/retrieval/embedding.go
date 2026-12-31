@@ -78,13 +78,15 @@ func (c *EmbeddingClient) embedBatch(ctx context.Context, texts []string) ([][]f
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("buat permintaan embedding: %w", err)
+		return nil, fmt.Errorf("buat permintaan embedding: %w", redaksiErrorURL(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("gagal menghubungi server embedding %s: %w", c.url, err)
+		return nil, fmt.Errorf(
+			"gagal menghubungi server embedding %s: %w", RedaksiURL(c.url), redaksiErrorURL(err),
+		)
 	}
 	defer func() { _ = resp.Body.Close() }()
 

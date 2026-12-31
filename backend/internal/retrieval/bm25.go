@@ -3,6 +3,7 @@ package retrieval
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -72,17 +73,28 @@ func (q pgxQueryer) Query(ctx context.Context, sql string, args ...any) (BarisQu
 // PencariBM25Postgres menjalankan QueryBM25 pada PostgreSQL.
 type PencariBM25Postgres struct {
 	queryer Queryer
+	timeout time.Duration
 }
 
 // NewPencariBM25Postgres membungkus pool PostgreSQL sebagai pencari BM25.
-func NewPencariBM25Postgres(pool *pgxpool.Pool) *PencariBM25Postgres {
-	return &PencariBM25Postgres{queryer: pgxQueryer{pool: pool}}
+// Timeout opsional dipakai sebagai batas waktu per query.
+func NewPencariBM25Postgres(pool *pgxpool.Pool, timeout ...time.Duration) *PencariBM25Postgres {
+	pencari := &PencariBM25Postgres{queryer: pgxQueryer{pool: pool}}
+	if len(timeout) > 0 && timeout[0] > 0 {
+		pencari.timeout = timeout[0]
+	}
+	return pencari
 }
 
 // Cari mengembalikan kandidat yang cocok, terurut skor menurun.
 func (p *PencariBM25Postgres) Cari(
 	ctx context.Context, query string, topK int, opsi OpsiCari,
 ) ([]model.HasilBM25, error) {
+	if p.timeout > 0 {
+		var batal context.CancelFunc
+		ctx, batal = context.WithTimeout(ctx, p.timeout)
+		defer batal()
+	}
 	sql := QueryBM25
 	if opsi.TanpaDicabut {
 		sql = QueryBM25TanpaDicabut

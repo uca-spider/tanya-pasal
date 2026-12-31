@@ -39,7 +39,8 @@ func run() error {
 		return fmt.Errorf("konfigurasi: %w", err)
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	slog.SetDefault(logger)
 	ctx := context.Background()
 
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
@@ -76,12 +77,12 @@ func run() error {
 		return fmt.Errorf("klien embedding: %w", err)
 	}
 
-	toko, err := store.New(pool)
+	toko, err := store.New(pool, store.DenganTimeout(cfg.DBTimeout))
 	if err != nil {
 		return fmt.Errorf("store postgres: %w", err)
 	}
 
-	bm25 := retrieval.NewPencariBM25Postgres(pool)
+	bm25 := retrieval.NewPencariBM25Postgres(pool, cfg.DBTimeout)
 	vektor := retrieval.NewPencariVektorQdrant(qdrantClient, embedder, cfg.QdrantCollection)
 	opsiRetrieval := []retrieval.OpsiLayanan{}
 	if cfg.RerankerURL != "" {
@@ -95,7 +96,11 @@ func run() error {
 			opsiRetrieval,
 			retrieval.DenganReranker(reranker, toko, cfg.RerankerMinScore),
 		)
-		logger.Info("reranker aktif", "url", cfg.RerankerURL, "min_score", cfg.RerankerMinScore)
+		logger.Info(
+			"reranker aktif",
+			"url", retrieval.RedaksiURL(cfg.RerankerURL),
+			"min_score", cfg.RerankerMinScore,
+		)
 	}
 	layanan, err := retrieval.NewLayanan(bm25, vektor, retrieval.KonfigurasiRetrieval{
 		Mode:         retrieval.ModeRetrieval(cfg.RetrievalMode),
@@ -135,15 +140,26 @@ func run() error {
 	httpServer := &http.Server{
 		Addr: ":" + cfg.Port,
 		Handler: api.NewHandler(api.Deps{
-			Retrieval:             layanan,
-			Pasal:                 toko,
-			Chat:                  layananChat,
-			RateLimitChatPerMenit: cfg.RateLimitChat,
-			RateLimitChatBurst:    cfg.RateLimitBurst,
-			Logger:                logger,
+			Retrieval:                       layanan,
+			Pasal:                           toko,
+			Chat:                            layananChat,
+			RateLimitChatPerMenit:           cfg.RateLimitChat,
+			RateLimitChatBurst:              cfg.RateLimitBurst,
+			RateLimitRetrievePerMenit:       cfg.RateLimitRetrieve,
+			RateLimitRetrieveBurst:          cfg.RateLimitRetrieveBurst,
+			RateLimitGlobalChatPerMenit:     cfg.RateLimitGlobalChat,
+			RateLimitGlobalChatBurst:        cfg.RateLimitGlobalBurst,
+			RateLimitGlobalRetrievePerMenit: cfg.RateLimitGlobalRetrieve,
+			RateLimitGlobalRetrieveBurst:    cfg.RateLimitGlobalRetrieveBurst,
+			RetrieveTimeout:                 cfg.RetrieveTimeout,
+			ChatPrepareTimeout:              cfg.ChatPrepareTimeout,
+			Logger:                          logger,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		// ReadTimeout membatasi body lambat; WriteTimeout sengaja nol supaya
+		// stream SSE tidak diputus saat jawaban panjang.
+		ReadTimeout: 15 * time.Second,
+		IdleTimeout: 60 * time.Second,
 	}
 
 	sinyalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

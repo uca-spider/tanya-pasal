@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/uca-spider/tanya-pasal/backend/internal/model"
 	"github.com/uca-spider/tanya-pasal/backend/internal/query"
@@ -18,6 +19,19 @@ import (
 const (
 	maxBodyBytes = 1 << 20
 	maxFinalK    = 100
+)
+
+const (
+	defaultRateLimitChatPerMenit           = 10
+	defaultRateLimitChatBurst              = 3
+	defaultRateLimitRetrievePerMenit       = 120
+	defaultRateLimitRetrieveBurst          = 30
+	defaultRateLimitGlobalChatPerMenit     = 20
+	defaultRateLimitGlobalChatBurst        = 5
+	defaultRateLimitGlobalRetrievePerMenit = 300
+	defaultRateLimitGlobalRetrieveBurst    = 100
+	defaultRetrieveTimeout                 = 180 * time.Second
+	defaultChatPrepareTimeout              = 180 * time.Second
 )
 
 // LayananRetrieval adalah kontrak retrieval yang dipakai handler HTTP.
@@ -32,20 +46,33 @@ type LayananPasal interface {
 
 // Deps adalah dependensi handler HTTP.
 type Deps struct {
-	Retrieval             LayananRetrieval
-	Pasal                 LayananPasal
-	Chat                  query.LayananChat
-	RateLimitChatPerMenit int
-	RateLimitChatBurst    int
-	Logger                *slog.Logger
+	Retrieval                       LayananRetrieval
+	Pasal                           LayananPasal
+	Chat                            query.LayananChat
+	RateLimitChatPerMenit           int
+	RateLimitChatBurst              int
+	RateLimitRetrievePerMenit       int
+	RateLimitRetrieveBurst          int
+	RateLimitGlobalChatPerMenit     int
+	RateLimitGlobalChatBurst        int
+	RateLimitGlobalRetrievePerMenit int
+	RateLimitGlobalRetrieveBurst    int
+	RetrieveTimeout                 time.Duration
+	ChatPrepareTimeout              time.Duration
+	Logger                          *slog.Logger
 }
 
 type handler struct {
-	retrieval    LayananRetrieval
-	layananPasal LayananPasal
-	layananChat  query.LayananChat
-	limiter      *rateLimiter
-	logger       *slog.Logger
+	retrieval             LayananRetrieval
+	layananPasal          LayananPasal
+	layananChat           query.LayananChat
+	limiterChat           *rateLimiter
+	limiterGlobalChat     *rateLimiter
+	limiterRetrieve       *rateLimiter
+	limiterGlobalRetrieve *rateLimiter
+	retrieveTimeout       time.Duration
+	chatPrepareTimeout    time.Duration
+	logger                *slog.Logger
 }
 
 type retrieveRequest struct {
@@ -79,26 +106,62 @@ func NewHandler(deps Deps) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	perMenit := deps.RateLimitChatPerMenit
-	if perMenit <= 0 {
-		perMenit = 10
+	chatPerMenit := nilaiPositif(deps.RateLimitChatPerMenit, defaultRateLimitChatPerMenit)
+	chatBurst := nilaiPositif(deps.RateLimitChatBurst, defaultRateLimitChatBurst)
+	retrievePerMenit := nilaiPositif(
+		deps.RateLimitRetrievePerMenit, defaultRateLimitRetrievePerMenit,
+	)
+	retrieveBurst := nilaiPositif(deps.RateLimitRetrieveBurst, defaultRateLimitRetrieveBurst)
+	globalChatPerMenit := nilaiPositif(
+		deps.RateLimitGlobalChatPerMenit, defaultRateLimitGlobalChatPerMenit,
+	)
+	globalChatBurst := nilaiPositif(
+		deps.RateLimitGlobalChatBurst, defaultRateLimitGlobalChatBurst,
+	)
+	globalRetrievePerMenit := nilaiPositif(
+		deps.RateLimitGlobalRetrievePerMenit, defaultRateLimitGlobalRetrievePerMenit,
+	)
+	globalRetrieveBurst := nilaiPositif(
+		deps.RateLimitGlobalRetrieveBurst, defaultRateLimitGlobalRetrieveBurst,
+	)
+	retrieveTimeout := deps.RetrieveTimeout
+	if retrieveTimeout <= 0 {
+		retrieveTimeout = defaultRetrieveTimeout
 	}
-	burst := deps.RateLimitChatBurst
-	if burst <= 0 {
-		burst = 3
+	chatPrepareTimeout := deps.ChatPrepareTimeout
+	if chatPrepareTimeout <= 0 {
+		chatPrepareTimeout = defaultChatPrepareTimeout
 	}
 	h := &handler{
-		retrieval:    deps.Retrieval,
-		layananPasal: deps.Pasal,
-		layananChat:  deps.Chat,
-		limiter:      newRateLimiter(perMenit, burst),
-		logger:       logger,
+		retrieval:             deps.Retrieval,
+		layananPasal:          deps.Pasal,
+		layananChat:           deps.Chat,
+		limiterChat:           newRateLimiter(chatPerMenit, chatBurst),
+		limiterGlobalChat:     newRateLimiter(globalChatPerMenit, globalChatBurst),
+		limiterRetrieve:       newRateLimiter(retrievePerMenit, retrieveBurst),
+		limiterGlobalRetrieve: newRateLimiter(globalRetrievePerMenit, globalRetrieveBurst),
+		retrieveTimeout:       retrieveTimeout,
+		chatPrepareTimeout:    chatPrepareTimeout,
+		logger:                logger,
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/retrieve", h.retrieve)
+	mux.HandleFunc(
+		"POST /api/retrieve",
+		h.limiterRetrieve.bungkus(h.limiterGlobalRetrieve.bungkusGlobal(h.retrieve)),
+	)
 	mux.HandleFunc("GET /api/pasal/{id}", h.pasal)
-	mux.HandleFunc("POST /api/chat", h.limiter.bungkus(h.chat))
-	return mux
+	mux.HandleFunc(
+		"POST /api/chat",
+		h.limiterChat.bungkus(h.limiterGlobalChat.bungkusGlobal(h.chat)),
+	)
+	return h.denganObservabilitas(mux)
+}
+
+func nilaiPositif(nilai, bawaan int) int {
+	if nilai <= 0 {
+		return bawaan
+	}
+	return nilai
 }
 
 func (h *handler) retrieve(w http.ResponseWriter, r *http.Request) {
@@ -133,17 +196,26 @@ func (h *handler) retrieve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hasil, err := h.retrieval.Ambil(r.Context(), req.Query, req.FinalK)
+	ctx, batal := context.WithTimeout(r.Context(), h.retrieveTimeout)
+	defer batal()
+	hasil, err := h.retrieval.Ambil(ctx, req.Query, req.FinalK)
 	if err != nil {
+		logger := loggerUntukRequest(r, h.logger)
 		if errors.Is(err, retrieval.ErrQueryKosong) {
 			tulisJSON(w, http.StatusBadRequest, errorResponse{Error: "query tidak boleh kosong"})
 			return
 		}
-		h.logger.Error("retrieval gagal", "error", err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			logger.Error("retrieval melewati batas waktu", "error", err)
+			tulisJSON(w, http.StatusGatewayTimeout, errorResponse{Error: "retrieval melewati batas waktu"})
+			return
+		}
+		logger.Error("retrieval gagal", "error", err)
 		tulisJSON(w, http.StatusInternalServerError, errorResponse{Error: "gagal melakukan retrieval"})
 		return
 	}
 
+	w.Header().Set("Cache-Control", "no-store")
 	resp := retrieveResponse{
 		Query:       hasil.Query,
 		Ditolak:     hasil.Ditolak,
@@ -164,6 +236,9 @@ func (h *handler) retrieve(w http.ResponseWriter, r *http.Request) {
 }
 
 func tulisJSON(w http.ResponseWriter, status int, payload any) {
+	if status >= http.StatusBadRequest {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)

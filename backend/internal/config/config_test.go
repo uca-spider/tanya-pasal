@@ -1,6 +1,7 @@
 package config
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,16 @@ var envTerkait = []string{
 	"LLM_TIMEOUT",
 	"RATE_LIMIT_CHAT_PER_MINUTE",
 	"RATE_LIMIT_CHAT_BURST",
+	"RATE_LIMIT_RETRIEVE_PER_MINUTE",
+	"RATE_LIMIT_RETRIEVE_BURST",
+	"RATE_LIMIT_GLOBAL_CHAT_PER_MINUTE",
+	"RATE_LIMIT_GLOBAL_CHAT_BURST",
+	"RATE_LIMIT_GLOBAL_RETRIEVE_PER_MINUTE",
+	"RATE_LIMIT_GLOBAL_RETRIEVE_BURST",
+	"API_RETRIEVE_TIMEOUT",
+	"API_CHAT_PREPARE_TIMEOUT",
+	"DB_TIMEOUT",
+	"LOG_LEVEL",
 }
 
 func kosongkanEnv(t *testing.T) {
@@ -94,6 +105,26 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.RateLimitChat != 10 || cfg.RateLimitBurst != 3 {
 		t.Errorf("rate limit = %d/%d, mau 10/3", cfg.RateLimitChat, cfg.RateLimitBurst)
 	}
+	if cfg.RateLimitRetrieve != 120 || cfg.RateLimitRetrieveBurst != 30 {
+		t.Errorf("rate limit retrieve = %d/%d, mau 120/30",
+			cfg.RateLimitRetrieve, cfg.RateLimitRetrieveBurst)
+	}
+	if cfg.RateLimitGlobalChat != 20 || cfg.RateLimitGlobalBurst != 5 {
+		t.Errorf("rate limit global chat = %d/%d, mau 20/5",
+			cfg.RateLimitGlobalChat, cfg.RateLimitGlobalBurst)
+	}
+	if cfg.RateLimitGlobalRetrieve != 300 || cfg.RateLimitGlobalRetrieveBurst != 100 {
+		t.Errorf("rate limit global retrieve = %d/%d, mau 300/100",
+			cfg.RateLimitGlobalRetrieve, cfg.RateLimitGlobalRetrieveBurst)
+	}
+	if cfg.RetrieveTimeout != 180*time.Second || cfg.ChatPrepareTimeout != 180*time.Second ||
+		cfg.DBTimeout != 10*time.Second {
+		t.Errorf("timeout = %s/%s/%s, mau 180s/180s/10s",
+			cfg.RetrieveTimeout, cfg.ChatPrepareTimeout, cfg.DBTimeout)
+	}
+	if cfg.LogLevel != slog.LevelInfo {
+		t.Errorf("LogLevel = %s, mau info", cfg.LogLevel)
+	}
 }
 
 func TestLoadOverridesDanQdrantCloud(t *testing.T) {
@@ -122,6 +153,16 @@ func TestLoadOverridesDanQdrantCloud(t *testing.T) {
 	t.Setenv("LLM_TIMEOUT", "45s")
 	t.Setenv("RATE_LIMIT_CHAT_PER_MINUTE", "20")
 	t.Setenv("RATE_LIMIT_CHAT_BURST", "5")
+	t.Setenv("RATE_LIMIT_RETRIEVE_PER_MINUTE", "60")
+	t.Setenv("RATE_LIMIT_RETRIEVE_BURST", "15")
+	t.Setenv("RATE_LIMIT_GLOBAL_CHAT_PER_MINUTE", "45")
+	t.Setenv("RATE_LIMIT_GLOBAL_CHAT_BURST", "9")
+	t.Setenv("RATE_LIMIT_GLOBAL_RETRIEVE_PER_MINUTE", "180")
+	t.Setenv("RATE_LIMIT_GLOBAL_RETRIEVE_BURST", "40")
+	t.Setenv("API_RETRIEVE_TIMEOUT", "75s")
+	t.Setenv("API_CHAT_PREPARE_TIMEOUT", "90s")
+	t.Setenv("DB_TIMEOUT", "4s")
+	t.Setenv("LOG_LEVEL", "debug")
 
 	cfg, err := Load()
 	if err != nil {
@@ -153,6 +194,22 @@ func TestLoadOverridesDanQdrantCloud(t *testing.T) {
 	}
 	if cfg.RateLimitChat != 20 || cfg.RateLimitBurst != 5 {
 		t.Errorf("rate limit = %d/%d, mau 20/5", cfg.RateLimitChat, cfg.RateLimitBurst)
+	}
+	if cfg.RateLimitRetrieve != 60 || cfg.RateLimitRetrieveBurst != 15 ||
+		cfg.RateLimitGlobalChat != 45 || cfg.RateLimitGlobalBurst != 9 ||
+		cfg.RateLimitGlobalRetrieve != 180 || cfg.RateLimitGlobalRetrieveBurst != 40 {
+		t.Errorf("rate limit baru = retrieve %d/%d global chat %d/%d global retrieve %d/%d",
+			cfg.RateLimitRetrieve, cfg.RateLimitRetrieveBurst,
+			cfg.RateLimitGlobalChat, cfg.RateLimitGlobalBurst,
+			cfg.RateLimitGlobalRetrieve, cfg.RateLimitGlobalRetrieveBurst)
+	}
+	if cfg.RetrieveTimeout != 75*time.Second || cfg.ChatPrepareTimeout != 90*time.Second ||
+		cfg.DBTimeout != 4*time.Second {
+		t.Errorf("timeout override = %s/%s/%s",
+			cfg.RetrieveTimeout, cfg.ChatPrepareTimeout, cfg.DBTimeout)
+	}
+	if cfg.LogLevel != slog.LevelDebug {
+		t.Errorf("LogLevel = %s, mau debug", cfg.LogLevel)
 	}
 }
 
@@ -264,6 +321,16 @@ func TestLoadMenolakEnvTidakSah(t *testing.T) {
 		{"LLM_TIMEOUT", "0", "lebih dari nol"},
 		{"RATE_LIMIT_CHAT_PER_MINUTE", "0", "minimal 1"},
 		{"RATE_LIMIT_CHAT_BURST", "0", "minimal 1"},
+		{"RATE_LIMIT_RETRIEVE_PER_MINUTE", "0", "minimal 1"},
+		{"RATE_LIMIT_RETRIEVE_BURST", "0", "minimal 1"},
+		{"RATE_LIMIT_GLOBAL_CHAT_PER_MINUTE", "0", "minimal 1"},
+		{"RATE_LIMIT_GLOBAL_CHAT_BURST", "0", "minimal 1"},
+		{"RATE_LIMIT_GLOBAL_RETRIEVE_PER_MINUTE", "0", "minimal 1"},
+		{"RATE_LIMIT_GLOBAL_RETRIEVE_BURST", "0", "minimal 1"},
+		{"API_RETRIEVE_TIMEOUT", "0", "lebih dari nol"},
+		{"API_CHAT_PREPARE_TIMEOUT", "bukan", "durasi"},
+		{"DB_TIMEOUT", "0", "lebih dari nol"},
+		{"LOG_LEVEL", "verbose", "LOG_LEVEL"},
 		{"LLM_API_KEY", "rahasia", "LLM_MODEL_GENERATE wajib diisi"},
 		{"LLM_MODEL_GENERATE", "gemini-uji", "LLM_API_KEY wajib diisi"},
 	}
