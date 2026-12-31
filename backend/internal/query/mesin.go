@@ -69,7 +69,13 @@ func (m *mesinQuery) tahapRewrite(ctx context.Context) error {
 			m.layanan.logger.Warn("query rewrite gagal, memakai pertanyaan asli", "error", err)
 		} else if baru != "" {
 			m.queryCari = baru
-			m.layanan.logger.Debug("kueri ditulis ulang", "asli", m.pertanyaan, "baru", baru)
+			// Teks pertanyaan tidak dicatat ke log; cukup panjangnya untuk
+			// debug tanpa menyalin isi percakapan pengguna.
+			m.layanan.logger.Debug(
+				"kueri ditulis ulang",
+				"panjang_asli", len([]rune(m.pertanyaan)),
+				"panjang_baru", len([]rune(baru)),
+			)
 		}
 	}
 	m.keadaan = keadaanCari
@@ -136,7 +142,7 @@ func (m *mesinQuery) tahapCekRelevansi(ctx context.Context) error {
 		if baru != "" && baru != m.queryCari {
 			m.ulang++
 			m.queryCari = baru
-			m.layanan.logger.Info("kandidat belum relevan, ulangi pencarian", "ulang", m.ulang, "query", baru)
+			m.layanan.logger.Info("kandidat belum relevan, ulangi pencarian", "ulang", m.ulang)
 			m.keadaan = keadaanCari
 			return nil
 		}

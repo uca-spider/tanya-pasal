@@ -70,13 +70,15 @@ func (c *RerankerClient) Nilai(
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("reranker buat permintaan: %w", err)
+		return nil, fmt.Errorf("reranker buat permintaan: %w", redaksiErrorURL(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("gagal menghubungi server reranker %s: %w", c.url, err)
+		return nil, fmt.Errorf(
+			"gagal menghubungi server reranker %s: %w", RedaksiURL(c.url), redaksiErrorURL(err),
+		)
 	}
 	defer func() { _ = resp.Body.Close() }()
 

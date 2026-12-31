@@ -174,6 +174,8 @@ Hasil mentah v2 lokal dengan reranker ada di [latensi-20261229T093322Z.json](eva
 
 Target retrieval p95 < 500 ms tidak tercapai saat reranker cross-encoder dijalankan di CPU, baik di laptop (p50 6,9 detik) maupun di Cloud Run 2 vCPU (p50 8,6 detik). PRD memang mencatat reranker tidak bisa self-host di laptop saat online dan harus dipanggil lewat endpoint HTTP terpisah; latensi endpoint remote kini terukur dan tetap di atas target. Tanpa reranker, retrieval hybrid + filter status v2 lokal tetap di bawah target (p95 66,9 ms). TTFT chat v2 publik p50 15,0 detik (p95 23,4 detik) juga belum memenuhi target < 5 detik karena rewrite, retrieval ber-reranker, dan cek relevansi selesai sebelum token pertama dialirkan; angka ini tidak termasuk cold start. Angka v1 tetap dicantumkan sebagai pembanding.
 
+Untuk proyek portofolio ini, latensi tersebut diterima sebagai **keterbatasan yang diketahui** dan tidak dioptimalkan lebih lanjut. Penyebabnya adalah batas resource free tier (Cloud Run 2 vCPU / 8 GiB untuk dua model ONNX dalam satu instance) dan keputusan mempertahankan reranker karena kontribusinya besar pada kualitas retrieval (Recall@5 0,9167; MRR 0,8542; akurasi penolakan 1,0000). Target < 500 ms dan < 5 detik tetap dicatat sebagai target PRD yang belum dipenuhi, bukan klaim bahwa sistem sudah memenuhinya.
+
 Streaming SSE juga diuji lewat tunnel cloudflared sementara ke Next.js pada 28 Des 2026: token pertama tiba sekitar 2,7 detik dan potongan SSE berikutnya mengalir per token selama ~0,6 detik, bukan sekaligus di akhir jawaban. Sebelum `compress: false` ditambahkan di `frontend/next.config.ts`, kompresi gzip bawaan Next.js di depan rewrite menggumpalkan SSE sampai jawaban selesai.
 
 ## Privasi

@@ -12,6 +12,8 @@ func (s *Store) CatatChat(ctx context.Context, catatan model.CatatanChat) error 
 	if catatan.ChunkIDs == nil {
 		catatan.ChunkIDs = []string{}
 	}
+	ctx, batal := s.denganBatas(ctx)
+	defer batal()
 	const query = `
 INSERT INTO chat_log (pertanyaan, chunk_ids, jawaban, latensi_ms)
 VALUES ($1, $2, $3, $4)`

@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net"
 	"net/url"
@@ -15,63 +16,82 @@ import (
 )
 
 const (
-	defaultDatabaseURL       = "postgres://tanyapasal:tanyapasal@localhost:5432/tanyapasal?sslmode=disable"
-	defaultQdrantURL         = "http://localhost:6333"
-	defaultQdrantCollection  = "pasal"
-	defaultEmbeddingURL      = "http://localhost:8080/embed"
-	defaultEmbeddingDim      = 1024
-	defaultEmbeddingTimeout  = 90 * time.Second
-	defaultRetrievalTopK     = 20
-	defaultRetrievalFinalK   = 5
-	defaultRetrievalRerankK  = 20
-	defaultRRFK              = 60
-	defaultMinScoreVector    = 0.50
-	defaultMinScoreBM25      = 0.05
-	defaultRetrievalMode     = "hybrid"
-	defaultRerankerTimeout   = 30 * time.Second
-	defaultRerankerMinScore  = 0.30
-	defaultQueryMaxRetries   = 2
-	defaultLLMTimeout        = 30 * time.Second
-	defaultRateLimitChat     = 10
-	defaultRateLimitBurst    = 3
-	defaultPort              = "8000"
-	defaultQdrantGRPCPort    = 6334
-	defaultQdrantHTTPPort    = 6333
-	maxDotEnvLineLengthBytes = 1 << 20
+	defaultDatabaseURL                 = "postgres://tanyapasal:tanyapasal@localhost:5432/tanyapasal?sslmode=disable"
+	defaultQdrantURL                   = "http://localhost:6333"
+	defaultQdrantCollection            = "pasal"
+	defaultEmbeddingURL                = "http://localhost:8080/embed"
+	defaultEmbeddingDim                = 1024
+	defaultEmbeddingTimeout            = 90 * time.Second
+	defaultRetrievalTopK               = 20
+	defaultRetrievalFinalK             = 5
+	defaultRetrievalRerankK            = 20
+	defaultRRFK                        = 60
+	defaultMinScoreVector              = 0.50
+	defaultMinScoreBM25                = 0.05
+	defaultRetrievalMode               = "hybrid"
+	defaultRerankerTimeout             = 30 * time.Second
+	defaultRerankerMinScore            = 0.30
+	defaultQueryMaxRetries             = 2
+	defaultLLMTimeout                  = 30 * time.Second
+	defaultRateLimitChat               = 10
+	defaultRateLimitBurst              = 3
+	defaultRateLimitRetrieve           = 120
+	defaultRateLimitRetrieveBurst      = 30
+	defaultRateLimitGlobalChat         = 20
+	defaultRateLimitGlobalBurst        = 5
+	defaultRateLimitGlobalRetrieve     = 300
+	defaultRateLimitGlobalRetrievBurst = 100
+	defaultRetrieveTimeout             = 180 * time.Second
+	defaultChatPrepareTimeout          = 180 * time.Second
+	defaultDBTimeout                   = 10 * time.Second
+	defaultPort                        = "8000"
+	defaultQdrantGRPCPort              = 6334
+	defaultQdrantHTTPPort              = 6333
+	maxDotEnvLineLengthBytes           = 1 << 20
 )
 
 // Config adalah konfigurasi backend yang sudah tervalidasi.
 type Config struct {
-	Port              string
-	DatabaseURL       string
-	QdrantHost        string
-	QdrantPort        int
-	QdrantUseTLS      bool
-	QdrantAPIKey      string
-	QdrantCollection  string
-	EmbeddingURL      string
-	EmbeddingDim      int
-	EmbeddingTimeout  time.Duration
-	RetrievalTopK     int
-	RetrievalFinalK   int
-	RetrievalRerankK  int
-	RetrievalMode     string
-	FilterStatus      bool
-	RRFK              int
-	MinScoreBM25      float64
-	MinScoreVector    float64
-	RerankerURL       string
-	RerankerTimeout   time.Duration
-	RerankerMinScore  float64
-	QueryRewrite      bool
-	QueryCekRelevansi bool
-	QueryMaxRetries   int
-	LLMAPIKey         string
-	LLMModelGenerate  string
-	LLMModelJudge     string
-	LLMTimeout        time.Duration
-	RateLimitChat     int
-	RateLimitBurst    int
+	Port                         string
+	DatabaseURL                  string
+	QdrantHost                   string
+	QdrantPort                   int
+	QdrantUseTLS                 bool
+	QdrantAPIKey                 string
+	QdrantCollection             string
+	EmbeddingURL                 string
+	EmbeddingDim                 int
+	EmbeddingTimeout             time.Duration
+	RetrievalTopK                int
+	RetrievalFinalK              int
+	RetrievalRerankK             int
+	RetrievalMode                string
+	FilterStatus                 bool
+	RRFK                         int
+	MinScoreBM25                 float64
+	MinScoreVector               float64
+	RerankerURL                  string
+	RerankerTimeout              time.Duration
+	RerankerMinScore             float64
+	QueryRewrite                 bool
+	QueryCekRelevansi            bool
+	QueryMaxRetries              int
+	LLMAPIKey                    string
+	LLMModelGenerate             string
+	LLMModelJudge                string
+	LLMTimeout                   time.Duration
+	LogLevel                     slog.Level
+	RateLimitChat                int
+	RateLimitBurst               int
+	RateLimitRetrieve            int
+	RateLimitRetrieveBurst       int
+	RateLimitGlobalChat          int
+	RateLimitGlobalBurst         int
+	RateLimitGlobalRetrieve      int
+	RateLimitGlobalRetrieveBurst int
+	RetrieveTimeout              time.Duration
+	ChatPrepareTimeout           time.Duration
+	DBTimeout                    time.Duration
 }
 
 // Load membaca konfigurasi dari environment dan memvalidasinya.
@@ -164,10 +184,54 @@ func Load() (Config, error) {
 	if cfg.LLMTimeout, err = envDuration("LLM_TIMEOUT", defaultLLMTimeout); err != nil {
 		return Config{}, err
 	}
+	if cfg.LogLevel, err = envLogLevel("LOG_LEVEL", slog.LevelInfo); err != nil {
+		return Config{}, err
+	}
 	if cfg.RateLimitChat, err = envInt("RATE_LIMIT_CHAT_PER_MINUTE", defaultRateLimitChat, 1); err != nil {
 		return Config{}, err
 	}
 	if cfg.RateLimitBurst, err = envInt("RATE_LIMIT_CHAT_BURST", defaultRateLimitBurst, 1); err != nil {
+		return Config{}, err
+	}
+	if cfg.RateLimitRetrieve, err = envInt(
+		"RATE_LIMIT_RETRIEVE_PER_MINUTE", defaultRateLimitRetrieve, 1,
+	); err != nil {
+		return Config{}, err
+	}
+	if cfg.RateLimitRetrieveBurst, err = envInt(
+		"RATE_LIMIT_RETRIEVE_BURST", defaultRateLimitRetrieveBurst, 1,
+	); err != nil {
+		return Config{}, err
+	}
+	if cfg.RateLimitGlobalChat, err = envInt(
+		"RATE_LIMIT_GLOBAL_CHAT_PER_MINUTE", defaultRateLimitGlobalChat, 1,
+	); err != nil {
+		return Config{}, err
+	}
+	if cfg.RateLimitGlobalBurst, err = envInt(
+		"RATE_LIMIT_GLOBAL_CHAT_BURST", defaultRateLimitGlobalBurst, 1,
+	); err != nil {
+		return Config{}, err
+	}
+	if cfg.RateLimitGlobalRetrieve, err = envInt(
+		"RATE_LIMIT_GLOBAL_RETRIEVE_PER_MINUTE", defaultRateLimitGlobalRetrieve, 1,
+	); err != nil {
+		return Config{}, err
+	}
+	if cfg.RateLimitGlobalRetrieveBurst, err = envInt(
+		"RATE_LIMIT_GLOBAL_RETRIEVE_BURST", defaultRateLimitGlobalRetrievBurst, 1,
+	); err != nil {
+		return Config{}, err
+	}
+	if cfg.RetrieveTimeout, err = envDuration("API_RETRIEVE_TIMEOUT", defaultRetrieveTimeout); err != nil {
+		return Config{}, err
+	}
+	if cfg.ChatPrepareTimeout, err = envDuration(
+		"API_CHAT_PREPARE_TIMEOUT", defaultChatPrepareTimeout,
+	); err != nil {
+		return Config{}, err
+	}
+	if cfg.DBTimeout, err = envDuration("DB_TIMEOUT", defaultDBTimeout); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
@@ -279,6 +343,25 @@ func envInt(name string, fallback, minimum int) (int, error) {
 		return 0, fmt.Errorf("%s harus minimal %d: %d", name, minimum, value)
 	}
 	return value, nil
+}
+
+func envLogLevel(name string, fallback slog.Level) (slog.Level, error) {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback, nil
+	}
+	switch strings.ToLower(raw) {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "info":
+		return slog.LevelInfo, nil
+	case "warn", "warning":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	default:
+		return 0, fmt.Errorf("%s harus debug, info, warn, atau error: %q", name, raw)
+	}
 }
 
 func envFloat(name string, fallback float64) (float64, error) {

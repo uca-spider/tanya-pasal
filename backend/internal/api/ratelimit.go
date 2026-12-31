@@ -4,6 +4,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -40,38 +41,67 @@ func newRateLimiter(perMenit, burst int) *rateLimiter {
 	}
 }
 
-// izinkan memakai token bucket per IP. Waktu diterima sebagai argumen supaya
+// izinkan memakai token bucket per kunci. Waktu diterima sebagai argumen supaya
 // pengujian tidak bergantung jam dinding.
-func (l *rateLimiter) izinkan(ip string, sekarang time.Time) bool {
+func (l *rateLimiter) izinkan(kunci string, sekarang time.Time) bool {
+	ok, _ := l.izinkanDenganTunggu(kunci, sekarang)
+	return ok
+}
+
+// izinkanDenganTunggu mengembalikan apakah permintaan boleh lanjut dan berapa
+// lama klien sebaiknya menunggu sebelum mencoba lagi bila ditolak.
+func (l *rateLimiter) izinkanDenganTunggu(kunci string, sekarang time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	if len(l.ember) > ambangBersih {
-		for kunci, nilai := range l.ember {
+		for k, nilai := range l.ember {
 			if sekarang.Sub(nilai.terakhir) > batasUmurEmber {
-				delete(l.ember, kunci)
+				delete(l.ember, k)
 			}
 		}
 	}
-	nilai, ada := l.ember[ip]
+	nilai, ada := l.ember[kunci]
 	if !ada {
 		nilai = &ember{token: l.burst, terakhir: sekarang}
-		l.ember[ip] = nilai
+		l.ember[kunci] = nilai
 	} else if detik := sekarang.Sub(nilai.terakhir).Seconds(); detik > 0 {
 		nilai.token = math.Min(l.burst, nilai.token+detik*l.lajuPerDetik)
 		nilai.terakhir = sekarang
 	}
 	if nilai.token < 1 {
-		return false
+		kurang := 1 - nilai.token
+		detik := kurang / l.lajuPerDetik
+		tunggu := time.Duration(math.Ceil(detik)) * time.Second
+		if tunggu < time.Second {
+			tunggu = time.Second
+		}
+		return false, tunggu
 	}
 	nilai.token--
-	return true
+	return true, 0
 }
 
 func (l *rateLimiter) bungkus(next http.HandlerFunc) http.HandlerFunc {
+	return l.bungkusDengan(next, ipKlien)
+}
+
+func (l *rateLimiter) bungkusGlobal(next http.HandlerFunc) http.HandlerFunc {
+	return l.bungkusDengan(next, func(*http.Request) string { return "global" })
+}
+
+func (l *rateLimiter) bungkusDengan(
+	next http.HandlerFunc, kunci func(*http.Request) string,
+) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !l.izinkan(ipKlien(r), time.Now()) {
-			w.Header().Set("Retry-After", "60")
+		ok, tunggu := l.izinkanDenganTunggu(kunci(r), time.Now())
+		if !ok {
+			detik := int(math.Ceil(tunggu.Seconds()))
+			if detik < 1 {
+				detik = 1
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(detik))
+			w.Header().Set("Cache-Control", "no-store")
 			tulisJSON(
 				w,
 				http.StatusTooManyRequests,
@@ -83,14 +113,18 @@ func (l *rateLimiter) bungkus(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// ipKlien mengambil alamat IP klien dari sisi paling kanan X-Forwarded-For.
+// Entri paling kiri dapat diisi bebas oleh klien; proxy yang menambahkan
+// alamat asli menambahkannya di kanan. Header CF-Connecting-IP sengaja
+// diabaikan karena tidak bisa diverifikasi tanpa daftar proxy tepercaya.
 func ipKlien(r *http.Request) string {
-	if ip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); ip != "" {
-		return ip
-	}
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		pertama, _, _ := strings.Cut(xff, ",")
-		if ip := strings.TrimSpace(pertama); ip != "" {
-			return ip
+		bagian := strings.Split(xff, ",")
+		for i := len(bagian) - 1; i >= 0; i-- {
+			kandidat := strings.TrimSpace(bagian[i])
+			if ip := net.ParseIP(kandidat); ip != nil {
+				return ip.String()
+			}
 		}
 	}
 	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))

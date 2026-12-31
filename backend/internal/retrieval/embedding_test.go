@@ -165,3 +165,23 @@ func TestEmbeddingClientErrorKonteks(t *testing.T) {
 		t.Fatalf("error = %v, mau membungkus context.Canceled", err)
 	}
 }
+
+func TestEmbeddingClientRedaksiKunciDiError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := server.URL + "/embed?key=rahasia-model-key"
+	server.Close()
+	klien, err := NewEmbeddingClient(url, 2, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = klien.Embed(context.Background(), []string{"satu"})
+	if err == nil {
+		t.Fatal("mau error koneksi")
+	}
+	if strings.Contains(err.Error(), "rahasia-model-key") || strings.Contains(err.Error(), "key=") {
+		t.Fatalf("error membocorkan kunci: %v", err)
+	}
+	if !strings.Contains(err.Error(), "/embed") {
+		t.Errorf("error = %v, mau tetap menyebut path", err)
+	}
+}

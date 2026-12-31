@@ -37,8 +37,9 @@ type pasalResponse struct {
 }
 
 func (h *handler) pasal(w http.ResponseWriter, r *http.Request) {
+	logger := loggerUntukRequest(r, h.logger)
 	if h.layananPasal == nil {
-		h.logger.Error("handler pasal dipanggil tanpa layanan pasal")
+		logger.Error("handler pasal dipanggil tanpa layanan pasal")
 		tulisJSON(w, http.StatusInternalServerError, errorResponse{Error: "layanan pasal tidak tersedia"})
 		return
 	}
@@ -49,10 +50,13 @@ func (h *handler) pasal(w http.ResponseWriter, r *http.Request) {
 			tulisJSON(w, http.StatusNotFound, errorResponse{Error: "pasal tidak ditemukan"})
 			return
 		}
-		h.logger.Error("ambil pasal gagal", "pasal_id", id, "error", err)
+		logger.Error("ambil pasal gagal", "pasal_id", id, "error", err)
 		tulisJSON(w, http.StatusInternalServerError, errorResponse{Error: "gagal mengambil pasal"})
 		return
 	}
+	// Teks pasal hanya berubah saat ingest ulang; cache singkat aman di browser
+	// dan tidak membocorkan data pengguna.
+	w.Header().Set("Cache-Control", "public, max-age=300")
 	tulisJSON(w, http.StatusOK, susunPasalResponse(pasal))
 }
 

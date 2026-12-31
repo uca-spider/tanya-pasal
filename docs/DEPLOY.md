@@ -177,7 +177,21 @@ Env minimum backend:
 - `RERANKER_MIN_SCORE=0.30`, `RETRIEVAL_RERANK_K=20`
 - `QUERY_REWRITE=true`, `QUERY_RELEVANCE_CHECK=true`, `QUERY_MAX_RETRIES=2`
 - `LLM_API_KEY`, `LLM_MODEL_GENERATE`, `LLM_MODEL_JUDGE`
-- `RATE_LIMIT_CHAT_PER_MINUTE=10`, `RATE_LIMIT_CHAT_BURST=3`
+- `LOG_LEVEL=info` (log berformat JSON; URL model dengan `?key=...` disunting)
+- `RATE_LIMIT_CHAT_PER_MINUTE=10`, `RATE_LIMIT_CHAT_BURST=3`,
+  `RATE_LIMIT_GLOBAL_CHAT_PER_MINUTE=20`, `RATE_LIMIT_GLOBAL_CHAT_BURST=5`
+- `RATE_LIMIT_RETRIEVE_PER_MINUTE=120`, `RATE_LIMIT_RETRIEVE_BURST=30`,
+  `RATE_LIMIT_GLOBAL_RETRIEVE_PER_MINUTE=300`,
+  `RATE_LIMIT_GLOBAL_RETRIEVE_BURST=100`
+- `API_RETRIEVE_TIMEOUT=180s`, `API_CHAT_PREPARE_TIMEOUT=180s`, `DB_TIMEOUT=10s`
+  (lebih kecil dari `--timeout 300` Cloud Run)
+
+Rate limit per IP memakai alamat paling kanan `X-Forwarded-For` karena itulah
+yang ditambahkan proxy; entri kiri bisa dipalsukan klien. Batas global menjaga
+kuota Gemini dan kapasitas model meski banyak IP dipakai bergantian. Setiap
+respons membawa `X-Request-ID` dan satu log akses JSON (`msg="akses"`) tanpa
+teks pertanyaan. `/api/chat` dan `/api/retrieve` memakai `Cache-Control:
+no-store`; `GET /api/pasal/{id}` boleh di-cache singkat (`max-age=300`).
 
 URL publik backend berbentuk `https://tanya-pasal-api-....run.app`. Isi ke
 `BACKEND_URL` di `.env.deploy`.
@@ -221,7 +235,8 @@ vercel deploy --prod --cwd frontend
   tersebut sehingga biaya penyimpanan kecil (~$0,1/bln). Hapus image lama bila
   tidak dipakai.
 - Kuota free tier Gemini (500 request/hari per model) membatasi jumlah chat dan
-  `eval-penuh`; rate limit per IP di backend melindungi kuota ini.
+  `eval-penuh`; rate limit per IP dan batas global chat di backend melindungi
+  kuota ini.
 - Input ke free tier penyedia LLM dapat dipakai untuk melatih model penyedia;
   jangan kirim data pribadi. Pertanyaan dicatat di `chat_log` tanpa identitas.
 - Jangan pernah commit `.env.deploy`, `.env`, atau file rahasia lain.
