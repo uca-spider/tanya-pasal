@@ -30,12 +30,18 @@ def payload_chunk(chunk: ChunkPasal, peraturan: Mapping[str, Peraturan]) -> dict
 
 
 def pastikan_koleksi(client: QdrantClient, nama: str, dimensi: int) -> None:
-    """Buat koleksi cosine bila belum ada."""
-    if client.collection_exists(nama):
-        return
-    client.create_collection(
+    """Buat koleksi cosine dan indeks payload ``status`` bila belum ada."""
+    if not client.collection_exists(nama):
+        client.create_collection(
+            collection_name=nama,
+            vectors_config=models.VectorParams(size=dimensi, distance=models.Distance.COSINE),
+        )
+    # Qdrant Cloud menolak filter payload tanpa indeks; panggilan ini idempoten.
+    client.create_payload_index(
         collection_name=nama,
-        vectors_config=models.VectorParams(size=dimensi, distance=models.Distance.COSINE),
+        field_name="status",
+        field_schema=models.PayloadSchemaType.KEYWORD,
+        wait=True,
     )
 
 

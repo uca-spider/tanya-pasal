@@ -163,6 +163,7 @@ def _peraturan_map() -> dict[str, Peraturan]:
 class _FakeQdrant:
     def __init__(self) -> None:
         self.dibuat: list[tuple[str, models.VectorParams]] = []
+        self.indeks: list[tuple[str, str, object, bool]] = []
         self.di_upsert: list[tuple[str, list[models.PointStruct], bool]] = []
         self.ada = False
 
@@ -173,6 +174,15 @@ class _FakeQdrant:
         self.dibuat.append((collection_name, vectors_config))
         self.ada = True
         return True
+
+    def create_payload_index(
+        self,
+        collection_name: str,
+        field_name: str,
+        field_schema: object,
+        wait: bool = True,
+    ) -> None:
+        self.indeks.append((collection_name, field_name, field_schema, wait))
 
     def upsert(
         self,
@@ -194,6 +204,9 @@ def test_tulis_vektor_membuat_koleksi_dan_upsert_idempoten() -> None:
     assert nama == "pasal"
     assert params.size == 2
     assert params.distance == models.Distance.COSINE
+    assert klien.indeks == [
+        ("pasal", "status", models.PayloadSchemaType.KEYWORD, True),
+    ]
 
     _, titik, wait = klien.di_upsert[0]
     assert wait is True
@@ -211,6 +224,7 @@ def test_tulis_vektor_membuat_koleksi_dan_upsert_idempoten() -> None:
     tulis_vektor(klien, "pasal", 2, chunk, embedding, _peraturan_map())
     assert [p.id for p in klien.di_upsert[1][1]] == [p.id for p in titik]
     assert len(klien.dibuat) == 1
+    assert len(klien.indeks) == 2
 
 
 def test_tulis_vektor_menolak_jumlah_tidak_cocok() -> None:
