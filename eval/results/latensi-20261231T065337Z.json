@@ -1,0 +1,19 @@
+{
+  "waktu": "2026-12-31T06:53:37Z",
+  "api_url": "https://tanya-pasal-three.vercel.app",
+  "jumlah_retrieve": 20,
+  "retrieve_ms": {
+    "p50": 8600.8,
+    "p95": 12792.2,
+    "min": 210.6,
+    "max": 13408.0,
+    "rata_rata": 7982.9
+  },
+  "konfigurasi": {
+    "retrieval_mode": "hybrid",
+    "filter_status": "true",
+    "reranker_aktif": true,
+    "query_rewrite": "true",
+    "query_relevance_check": "true"
+  }
+}
