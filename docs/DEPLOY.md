@@ -22,7 +22,7 @@ Kredensial lokal ditulis di `.env.deploy` (di-ignore git). Template ada di
 `.env.deploy.example`. Jangan pernah menempel isi `.env.deploy` ke issue, PR,
 atau chat.
 
-## Status deploy (29 Des 2026)
+## Status deploy (31 Des 2026)
 
 | Lapisan | URL / layanan |
 | --- | --- |
@@ -41,9 +41,13 @@ Validasi dilakukan lewat URL demo publik: `eval-cepat` dengan label
 `deploy-smoke` ([eval-cepat-20261229T110104Z.json](../eval/results/eval-cepat-20261229T110104Z.json))
 menghasilkan metrik retrieval yang sama dengan gate v2, dan `/api/chat` lewat
 rewrite Vercel sudah mengalirkan event SSE `token` + sitasi `uu-27-2026-p118-a5`
-sampai `selesai`. Setelah itu kuota Gemini kembali habis (HTTP 429), jadi
-pengukuran TTFT chat v2 dan `eval-penuh` dua eksperimen tetap menunggu reset
-kuota (~30 Des 2026 15.00 WIB).
+sampai `selesai`. Setelah kuota Gemini tersedia kembali, dua eksperimen `eval-penuh`
+([vektor saja](../eval/results/eval-penuh-20261231T072116Z.json) dan
+[hybrid tanpa reranker](../eval/results/eval-penuh-20261231T083149Z.json)) serta
+pengukuran latensi publik
+([retrieval](../eval/results/latensi-20261231T065337Z.json) dan
+[TTFT chat](../eval/results/latensi-20261231T072514Z.json)) selesai dijalankan.
+Rincian metrik dan keterbatasan free tier ada di README.
 
 ## Akun dan prasyarat
 

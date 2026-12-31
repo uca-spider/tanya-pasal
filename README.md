@@ -8,7 +8,7 @@ Asisten tanya-jawab berbasis RAG untuk peraturan ketenagakerjaan Indonesia. Seti
 
 Gate v1 dan gate v2 lulus: pipeline ingest, backend Go (`/api/chat`, `/api/pasal/{id}`, `/api/retrieve`), frontend Next.js, `make eval-cepat`, dan `make eval-penuh` sudah tersedia dan terukur. Versi 2 menambahkan state machine query (rewrite, cek relevansi dengan pengulangan, rujukan silang), reranker cross-encoder lewat endpoint HTTP kedua, filter status pasal di retrieval, dan validasi sitasi yang lebih ketat. Spesifikasi lengkap ada di [docs/PRD.md](docs/PRD.md).
 
-Catatan jujur: `eval-penuh` untuk dua eksperimen pembanding dan pengukuran TTFT chat v2 belum dapat dijalankan karena kuota free tier Gemini (500 request/hari per model) habis setelah gate v2 dan 48 butir percobaan eksperimen pertama. Eksperimen dilaporkan dengan empat metrik retrieval deterministik dari `eval-cepat`, dan risiko kuota habis sudah tercatat di PRD. Detailnya ada di bagian [Evaluasi dan kinerja](#evaluasi-dan-kinerja).
+Catatan jujur: kuota free tier Gemini (500 request/hari dan 15 request/menit per model) sempat menghabiskan kuota setelah gate v2 dan percobaan awal eksperimen. Setelah kuota tersedia kembali, `eval-penuh` untuk dua eksperimen pembanding dan pengukuran TTFT chat v2 sudah dilengkapi, dengan sejumlah panggilan yang terkena HTTP 429/503 diulang harness atau ditangani fallback. Detailnya ada di bagian [Evaluasi dan kinerja](#evaluasi-dan-kinerja).
 
 ## Demo publik
 
@@ -142,33 +142,37 @@ Semua target gate v2 tercapai. Peningkatan terbesar ada di lapisan retrieval (MR
 
 ### Eksperimen
 
-Dua eksperimen wajib memakai test set yang sama dan dirancang bertingkat: vektor saja (tanpa reranker), hybrid (tanpa reranker), dan hybrid + reranker (gate v2), dengan filter status aktif di ketiganya. Baris vektor saja vs hybrid menjawab eksperimen "vektor saja vs hybrid"; hybrid vs hybrid + reranker menjawab "tanpa vs dengan reranker". Keempat metrik retrieval deterministik tersedia untuk ketiga konfigurasi dari `eval-cepat`.
+Dua eksperimen wajib memakai test set yang sama dan dirancang bertingkat: vektor saja (tanpa reranker), hybrid (tanpa reranker), dan hybrid + reranker (gate v2), dengan filter status aktif di ketiganya. Baris vektor saja vs hybrid menjawab eksperimen "vektor saja vs hybrid"; hybrid vs hybrid + reranker menjawab "tanpa vs dengan reranker". Metrik di bawah berasal dari run `eval-penuh` masing-masing konfigurasi; hasil `eval-cepat` untuk retrieval saja tetap tersimpan di folder hasil.
 
 | Metrik | Mode | Vektor saja | Hybrid tanpa reranker | Hybrid + reranker (v2) |
 | --- | --- | --- | --- | --- |
-| Recall@5 | `eval-cepat` | 0,8810 | 0,8571 | 0,9167 |
-| MRR | `eval-cepat` | 0,7464 | 0,6546 | 0,8542 |
-| Akurasi penolakan | `eval-cepat` | 0,8125 | 0,6250 | 1,0000 |
-| Akurasi status retrieval | `eval-cepat` | 0,8810 | 0,8571 | 0,9167 |
+| Recall@5 | `eval-penuh` | 0,8810 | 0,8571 | 0,9167 |
+| MRR | `eval-penuh` | 0,7524 | 0,6552 | 0,8542 |
+| Akurasi penolakan | `eval-penuh` | 0,8125 | 0,6250 | 1,0000 |
+| Akurasi status retrieval | `eval-penuh` | 0,8810 | 0,8571 | 0,9167 |
+| Faithfulness | `eval-penuh` | 0,9643 | 0,9762 | 0,9762 |
+| Answer relevancy | `eval-penuh` | 0,9405 | 0,9524 | 0,9643 |
+| Akurasi sitasi | `eval-penuh` | 0,9702 | 0,9762 | 0,9555 |
+| Akurasi pernyataan status | `eval-penuh` | 0,9643 | 0,9643 | 0,9702 |
 
-File hasil: vektor saja [eval-cepat-20261229T074502Z.json](eval/results/eval-cepat-20261229T074502Z.json), hybrid tanpa reranker [eval-cepat-20261229T074415Z.json](eval/results/eval-cepat-20261229T074415Z.json), hybrid + reranker memakai hasil gate v2 di atas.
+File hasil: vektor saja [eval-penuh-20261231T072116Z.json](eval/results/eval-penuh-20261231T072116Z.json), hybrid tanpa reranker [eval-penuh-20261231T083149Z.json](eval/results/eval-penuh-20261231T083149Z.json), hybrid + reranker memakai hasil gate v2 di atas. Hasil `eval-cepat` untuk retrieval saja: vektor [eval-cepat-20261229T074502Z.json](eval/results/eval-cepat-20261229T074502Z.json), hybrid tanpa reranker [eval-cepat-20261229T074415Z.json](eval/results/eval-cepat-20261229T074415Z.json).
 
-Tanpa reranker, mode vektor saja mengungguli hybrid pada keempat metrik retrieval. Menambahkan reranker pada hybrid menaikkan keempat metrik retrieval, paling besar pada akurasi penolakan (0,6250 ke 1,0000) dan MRR (0,6546 ke 0,8542), sehingga hybrid + reranker menjadi konfigurasi terbaik.
+Tanpa reranker, mode vektor saja mengungguli hybrid pada keempat metrik retrieval. Menambahkan reranker pada hybrid menaikkan keempat metrik retrieval, paling besar pada akurasi penolakan (0,6250 ke 1,0000) dan MRR (0,6552 ke 0,8542), sehingga hybrid + reranker unggul di retrieval. Pada metrik jawaban, hybrid + reranker tertinggi pada answer relevancy (0,9643) dan akurasi pernyataan status (0,9702); hybrid tanpa reranker unggul tipis pada faithfulness (0,9762) dan akurasi sitasi (0,9762), sedangkan vektor saja paling rendah pada answer relevancy (0,9405). Butir `biasa-20` ditolak oleh cek relevansi pada kedua eksperimen tanpa reranker, dan `dicabut-05` ditolak pada ketiganya; butir dalam cakupan yang ditolak dinilai 0 pada empat metrik jawaban.
 
-Empat metrik jawaban (`eval-penuh`) untuk dua konfigurasi eksperimen belum terukur: kuota free tier Gemini 500 request/hari per model habis setelah gate v2 dan 48 butir percobaan eksperimen "tanpa reranker". Percobaan itu berhenti karena HTTP 429 dan hasil parsialnya tidak disimpan. Ini risiko yang sudah dicatat di PRD; setelah kuota reset, eksperimen dapat diulang dengan `EVAL_LABEL` dan `RETRIEVAL_MODE`/`RERANKER_URL` yang sesuai (lihat `.env.example` dan `uv run python eval/run_eval.py --help`).
+Kedua run dijalankan pada 31 Des 2026. Karena free tier Gemini membatasi 15 request/menit per model, run memakai jeda antar-butir; sejumlah panggilan sempat terkena HTTP 429/503 dan diulang harness atau ditangani fallback (rewrite/cek relevansi dilewati, jawaban tetap dibuat). Hasil di atas adalah hasil akhir yang tersimpan dari run tersebut. Percobaan parsial sebelumnya (48 butir pada 29 Des karena HTTP 429 dan 38 butir pada 31 Des karena backend lokal terhenti) tidak disimpan.
 
 ### Latensi dan streaming
 
-Diukur dengan `make latensi` saat backend Go + server embedding bge-m3 lokal sudah panas dan satu panggilan pemanasan dibuang. v1 diukur 24 Des 2026 dengan 20 panggilan retrieval dan 10 panggilan chat: hasil mentah [latensi-20261224T133740Z.json](eval/results/latensi-20261224T133740Z.json). v2 diukur 29 Des 2026; karena kuota LLM habis, hanya jalur retrieval (`--jumlah-chat 0`) yang diukur.
+Diukur dengan `scripts/ukur_latensi.py` saat backend Go + server embedding bge-m3 sudah panas dan satu panggilan pemanasan dibuang (tidak dihitung, jadi cold start tidak termasuk). v1 diukur 24 Des 2026 di lokal dengan 20 panggilan retrieval dan 10 panggilan chat: hasil mentah [latensi-20261224T133740Z.json](eval/results/latensi-20261224T133740Z.json). v2 lokal diukur 29 Des 2026; karena kuota LLM habis, hanya jalur retrieval (`--jumlah-chat 0`) yang diukur. v2 publik diukur 31 Des 2026 lewat https://tanya-pasal-three.vercel.app: retrieval 20 panggilan ([latensi-20261231T065337Z.json](eval/results/latensi-20261231T065337Z.json)) dan TTFT chat 10 panggilan ([latensi-20261231T072514Z.json](eval/results/latensi-20261231T072514Z.json)).
 
-| Pengukuran | v1 | v2 (reranker CPU lokal) | Target v2 | Sampel |
-| --- | --- | --- | --- | --- |
-| Latensi retrieval saja (p95) | 146,0 ms (p50 102,9 ms) | 10.666,4 ms (p50 6.871,0 ms) | < 500 ms | 20 panggilan `/api/retrieve` |
-| Latensi token pertama chat (p50) | 1.280,5 ms (p95 2.254,1 ms) | belum diukur (kuota LLM habis) | < 5 detik | 10 panggilan `/api/chat` |
+| Pengukuran | v1 lokal | v2 lokal (reranker CPU) | v2 publik (Cloud Run) | Target v2 | Sampel |
+| --- | --- | --- | --- | --- | --- |
+| Latensi retrieval saja (p95) | 146,0 ms (p50 102,9 ms) | 10.666,4 ms (p50 6.871,0 ms) | 12.792,2 ms (p50 8.600,8 ms) | < 500 ms | 20 panggilan `/api/retrieve` |
+| Latensi token pertama chat (p50) | 1.280,5 ms (p95 2.254,1 ms) | belum diukur | 14.962,0 ms (p95 23.376,5 ms) | < 5 detik | 10 panggilan `/api/chat` |
 
-Hasil mentah v2 dengan reranker ada di [latensi-20261229T093322Z.json](eval/results/latensi-20261229T093322Z.json). Sebagai pembanding, jalur hybrid + filter status tanpa reranker di backend terpisah mencatat p95 66,9 ms (p50 45,3 ms) di [latensi-20261229T093331Z.json](eval/results/latensi-20261229T093331Z.json).
+Hasil mentah v2 lokal dengan reranker ada di [latensi-20261229T093322Z.json](eval/results/latensi-20261229T093322Z.json). Sebagai pembanding, jalur hybrid + filter status tanpa reranker di backend lokal terpisah mencatat p95 66,9 ms (p50 45,3 ms) di [latensi-20261229T093331Z.json](eval/results/latensi-20261229T093331Z.json).
 
-Target retrieval p95 < 500 ms tidak tercapai saat reranker cross-encoder dijalankan di CPU laptop: 20 kandidat per permintaan memakan waktu sekitar 6,9 detik di median. PRD memang mencatat reranker tidak bisa self-host di laptop saat online dan harus dipanggil lewat endpoint HTTP terpisah; latensi ke endpoint remote belum diukur. Tanpa reranker, retrieval hybrid + filter status v2 tetap di bawah target. TTFT chat v2 belum diukur karena membutuhkan panggilan LLM; angka v1 tetap dicantumkan sebagai pembanding.
+Target retrieval p95 < 500 ms tidak tercapai saat reranker cross-encoder dijalankan di CPU, baik di laptop (p50 6,9 detik) maupun di Cloud Run 2 vCPU (p50 8,6 detik). PRD memang mencatat reranker tidak bisa self-host di laptop saat online dan harus dipanggil lewat endpoint HTTP terpisah; latensi endpoint remote kini terukur dan tetap di atas target. Tanpa reranker, retrieval hybrid + filter status v2 lokal tetap di bawah target (p95 66,9 ms). TTFT chat v2 publik p50 15,0 detik (p95 23,4 detik) juga belum memenuhi target < 5 detik karena rewrite, retrieval ber-reranker, dan cek relevansi selesai sebelum token pertama dialirkan; angka ini tidak termasuk cold start. Angka v1 tetap dicantumkan sebagai pembanding.
 
 Streaming SSE juga diuji lewat tunnel cloudflared sementara ke Next.js pada 28 Des 2026: token pertama tiba sekitar 2,7 detik dan potongan SSE berikutnya mengalir per token selama ~0,6 detik, bukan sekaligus di akhir jawaban. Sebelum `compress: false` ditambahkan di `frontend/next.config.ts`, kompresi gzip bawaan Next.js di depan rewrite menggumpalkan SSE sampai jawaban selesai.
 
